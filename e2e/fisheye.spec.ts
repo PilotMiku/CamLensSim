@@ -1,4 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect, pathTracingRenderWidth, test } from './fixtures';
+
+test.use({ renderWidth: pathTracingRenderWidth });
 
 test('fisheye renders and focuses calibrated off-axis targets on every sensor', async ({ page }) => {
   const errors: string[] = [];

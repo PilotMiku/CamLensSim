@@ -1,4 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect, pathTracingRenderWidth, test } from './fixtures';
+
+test.use({ renderWidth: pathTracingRenderWidth });
 
 test('supports far-distance and infinity focus without invalid diagram styles or WebGL errors', async ({ page }) => {
   const errors: string[] = [];

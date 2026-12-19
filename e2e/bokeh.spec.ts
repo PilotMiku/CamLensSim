@@ -1,4 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect, pathTracingRenderWidth, test } from './fixtures';
+
+test.use({ renderWidth: pathTracingRenderWidth });
 
 test('isolated highlights keep energy across the field and respect the iris and occluders', async ({ page }) => {
   await page.goto('/');

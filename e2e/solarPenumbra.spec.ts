@@ -1,11 +1,14 @@
-import { expect, test } from '@playwright/test';
+import { expect, pathTracingRenderWidth, test } from './fixtures';
+
+test.use({ renderWidth: pathTracingRenderWidth });
 
 test('solar penumbrae grow with occluder gap in raster and path tracing', async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(240_000);
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   await page.goto('/');
+  await expect(page.getByTestId('canvas-host')).toHaveAttribute('data-status', 'ready');
   const result = await page.evaluate(async () => {
     const threeModule = '/node_modules/.vite/deps/three.js';
     const tracerModule = '/node_modules/.vite/deps/three-gpu-pathtracer.js';

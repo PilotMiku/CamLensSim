@@ -1,4 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect, pathTracingRenderWidth, test } from './fixtures';
+
+test.use({ renderWidth: pathTracingRenderWidth });
 
 test('near bokeh spreads over sharp background, reconstructs the inside edge and respects depth order', async ({ page }) => {
   const errors: string[] = [];

@@ -1,4 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect, pathTracingRenderWidth, test } from './fixtures';
+
+test.use({ renderWidth: pathTracingRenderWidth });
 
 test('the independent solar model remains visible without a sky, tracks its source and respects occlusion', async ({ page }) => {
   const errors: string[] = [];

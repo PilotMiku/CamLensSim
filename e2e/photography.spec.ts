@@ -3,7 +3,7 @@ import { test, expect } from './fixtures';
 test.use({renderWidth: process.env.CI ? 240 : undefined});
 
 test('多帧照片能跨刷新保留、同步放大、恢复和导出', async ({page}) => {
-  test.setTimeout(120000);
+  test.setTimeout(180000);
   const button = (name:string) => page.getByRole('button',{name,exact:true});
   const host = page.getByTestId('canvas-host');
   await page.goto('/');
@@ -29,16 +29,20 @@ test('多帧照片能跨刷新保留、同步放大、恢复和导出', async ({
 });
 
 test('关闭 WebGPU 后可用 CPU 合成并保留照片', async ({page}) => {
-  test.setTimeout(120000);
+  test.setTimeout(180000);
   await page.addInitScript(() => Object.defineProperty(navigator,'gpu',{value:undefined}));
   await page.goto('/');
   const button = (name:string) => page.getByRole('button',{name,exact:true});
   await expect(page.getByTestId('canvas-host')).toHaveAttribute('data-status','ready');
+  // The CPU stack path is independent of DOF and resolution scale; keeping
+  // frames small avoids SwiftShader spending minutes on post-processing.
+  await page.getByLabel('渲染质量').selectOption('smooth');
+  await button('景深预览').click();
   await button('快门练习').click();
   await button('加入摆锤').click();
   await button('跟拍').click();
   await button('1/30 s').click();
-  await expect(page.locator('.trace-status')).toContainText('CPU · 16 帧 · 合成完成',{timeout:80000});
+  await expect(page.locator('.trace-status')).toContainText('CPU · 16 帧 · 合成完成',{timeout:120000});
   await button('拍照').click();
   await expect(button('打开相册')).toContainText('1');
   await button('打开相册').click();

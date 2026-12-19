@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test('renders all four quality levels at the advertised native-resolution scale', async ({ page }) => {
+  test.setTimeout(300_000);
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
@@ -25,6 +26,7 @@ test('renders all four quality levels at the advertised native-resolution scale'
 });
 
 test('fine output smooths a diagonal without bleeding into flat pixels', async ({ page }) => {
+  test.setTimeout(180_000);
   await page.goto('/');
   await expect(page.getByTestId('canvas-host')).toHaveAttribute('data-status', 'ready');
   await page.getByLabel('渲染质量').selectOption('fine');

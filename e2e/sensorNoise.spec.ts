@@ -1,4 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect, pathTracingRenderWidth, test } from './fixtures';
+
+test.use({ renderWidth: pathTracingRenderWidth });
 
 test('sensor noise follows exposure statistics and has a stable capture seed', async ({ page }) => {
   const errors: string[] = [];

@@ -5,8 +5,11 @@ export default defineConfig({
   fullyParallel: false,
   // Each browser owns a full BVH and HDR path-tracing buffers; share the GPU serially.
   workers: 1,
-  timeout: process.env.CI ? 120_000 : 45_000,
-  expect: { timeout: 15_000 },
+  // Hosted CI runners render WebGL through SwiftShader, where the first
+  // shader-compiling frame can take well over 15 seconds. Give readiness
+  // assertions and the heaviest path-tracing specs enough headroom there.
+  timeout: process.env.CI ? 300_000 : 45_000,
+  expect: { timeout: process.env.CI ? 60_000 : 15_000 },
   use: {
     baseURL: 'http://127.0.0.1:5173',
     trace: 'retain-on-failure',

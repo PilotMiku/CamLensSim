@@ -1,4 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect, pathTracingRenderWidth, test } from './fixtures';
+
+test.use({ renderWidth: pathTracingRenderWidth });
 
 test('path camera rays converge on the axial focus plane across aperture, shift and near distance', async ({ page }) => {
   const errors: string[] = [];

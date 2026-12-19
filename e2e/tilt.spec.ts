@@ -1,4 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect, pathTracingRenderWidth, test } from './fixtures';
+
+test.use({ renderWidth: pathTracingRenderWidth });
 
 test('tilted CoC shader agrees with the thin-lens model across tilt, shift and infinity', async ({ page }) => {
   const errors: string[] = [];

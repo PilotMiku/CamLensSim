@@ -15,14 +15,14 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify shard ${{ matrix.shard }}/2
+    name: Verify shard ${{ matrix.shard }}/3
     runs-on: ubuntu-24.04
     # The desktop WebGL suite uses software rendering on hosted runners.
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -34,7 +34,7 @@ jobs:
       - run: npm test
       - run: npx playwright install --with-deps chromium
       - name: Verify desktop WebGL and interaction tests
-        run: npm run test:e2e -- --project=desktop --shard=${{ matrix.shard }}/2
+        run: npm run test:e2e -- --project=desktop --shard=${{ matrix.shard }}/3
         env:
           PLAYWRIGHT_CHANNEL: chromium
       - name: Save browser diagnostics on failure

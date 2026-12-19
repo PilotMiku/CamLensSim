@@ -1,4 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect, pathTracingRenderWidth, test } from './fixtures';
+
+test.use({ renderWidth: pathTracingRenderWidth });
 
 test('path denoising preserves HDR without the float-linear extension', async ({ page }) => {
   const errors: string[] = [];

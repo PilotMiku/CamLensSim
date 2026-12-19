@@ -1,4 +1,6 @@
-import { expect, test } from './fixtures';
+import { expect, pathTracingRenderWidth, test } from './fixtures';
+
+test.use({ renderWidth: pathTracingRenderWidth });
 
 test('distinguishes a missing renderer module and reloads once it is available', async ({ page }) => {
   const modulePath = /\/src\/renderer\/SimulatorRenderer\.ts(?:\?.*)?$/;

@@ -1,4 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect, pathTracingRenderWidth, test } from './fixtures';
+
+test.use({ renderWidth: pathTracingRenderWidth });
 
 test('keeps full exposure range in both output passes without re-exposing HDR or resetting path samples', async ({ page }) => {
   const errors: string[] = [];

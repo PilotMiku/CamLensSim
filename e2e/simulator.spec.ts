@@ -214,7 +214,7 @@ test('uses the four reference categories and opens their source images separatel
 
 for (const id of ['indoor', 'outdoor', 'portrait', 'animal']) {
   test(`afternoon sunlight renders ${id} across quality, depth-of-field and fisheye modes`, async ({ page }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(240_000);
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
