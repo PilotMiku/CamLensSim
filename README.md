@@ -63,19 +63,22 @@ npm run dev
 
 ## 室外人像
 
-在取景器上方选择人物和姿势，点击「眼部对焦」可从当前画面锁定可见的虹膜。全身、半身和特写会根据人物尺寸与镜头视角调整机位并对焦。换人时保留镜头、曝光、机位和手动对焦距离。初音未来和芙宁娜使用原始骨架，雅珂达及新增的 FBX 人物使用导入时生成的头颈骨架，保留原始手臂姿势。切换姿势时复用人物网格，重新计算眼点和肩部位置。
+「室外人像」默认选中「爱丽丝 · 常态」，共可选择 15 款人物或服装。顶部人像缩略图和参考图分别用 85 mm 和 50 mm 镜头拍摄了常态爱丽丝。开发服务器启动后可运行 `node scripts/capture-previews.mjs` 重新拍摄四张顶部缩略图和一张人像参考图，附加输出目录参数可先在其他目录预览。
 
-网站内置「晴禾 · 春日」和「学院风 · 原版」，默认选中晴禾。两者支持站立、回眸及歪头构图，手势固定。晴禾单独在 Blender 4.3.2 中生成，可编辑源文件为 `art/Spring.blend`，网页加载 `src/scenes/assets/spring.glb`。运行 `blender -b --factory-startup -P scripts/sculpt_spring.py` 将重新生成并覆盖这两个文件，手工修改后请先另存。手动导出 GLB 时应保留 SpringHead 的枢轴、Chestnut 和 Catchlight 材质以及顶点颜色。
+点击「眼部对焦」可从当前画面锁定可见的虹膜。全身、半身和特写会根据人物尺寸与镜头视角调整机位并对焦。换人时保留镜头、曝光、机位和手动对焦距离。切换姿势时复用人物网格，重新计算眼点和肩部位置。全部 15 款人物或服装都支持自然站立、侧身回眸、歪头微倾和舒展双臂。蒂法的长裙和双脚保持原有站位，动作集中在上半身。
 
-另有 12 款角色或服装随仓库提供运行时资源，可直接选择。如需重新生成，请按下列路径放置源文件，保留原包的同级 `textures/` 目录，再运行 `npm run dev` 或 `npm run build`。
+实时取景时，人物会在约 0.3 到 0.5 秒内转到新姿势。开启系统的「减少动态效果」或使用光追时会直接显示目标姿势。按快门和眼部对焦都采用目标姿势。想观察发丝边缘，可以用 85 mm 镜头选择「特写」，对焦眼睛后切换「景深预览」，比较发丝之间透出的背景。
 
+运行时资源已预先打包。重新导入时，请按以下路径放置源文件，保留各自的 `textures/` 目录，再运行 `npm run dev` 或 `npm run build`。
+
+- 将 `aerith-default.zip`、`ffvii-ever-crisis-aerith-sunny-robe.zip`、`tifa-remake-longdress-outfit.zip` 分别解压到 `models/` 下与压缩包同名的目录。保留各目录中 `source/` 内的 ZIP 或 7z。可单独运行 `node scripts/prepare-ffvii.mjs` 更新这三套资源。转换需要支持 ZIP 和 7z 的 bsdtar，长裙的独立透明度贴图由 macOS 自带的 sips 或其他平台的 ImageMagick convert 解码。
 - 初音未来使用 `models/miku/source/Miku.rar` 中的 `Miku.pmx` 和外置 PNG。解包需要支持 RAR 的系统 tar，也可直接放置 `models/miku/source/Miku.pmx`。部件来源为 Tda、Samsink、Alan Smithy。
 - 芙宁娜使用 `models/genshin-impact-furina/source/genshin_impact_-_furina.glb` 的骨骼和内嵌贴图。
 - 雅珂达使用 `models/genshin-impact-jahoda/source/Jahoda.fbx` 和外置的颜、髮、体三张 PNG。
 - 卡提希娅、菲比、弗洛洛、琳奈、达妮娅、千咲（含泳装）和爱莉希雅（含女仆装）的目录名见 `scripts/prepare-fbx.mjs`。支持对应的原始 FBX、ZIP 和 RAR 文件。千咲常服的基础贴图从压缩包内提取。
 - 林间知更鸟随仓库提供栖枝模型和羽毛贴图。重新生成时使用 `models/eurasian-robin-free-download/source/eurasian robin_free.zip` 中的停栖姿势和同级 textures 目录的羽色贴图。加载失败时会显示程序生成的知更鸟。
 
-这些适配依赖具体模型的材质分组和骨骼名称。Git 跟踪发布所需的人物模型和贴图，默认忽略 `models/` 中的其他文件。未安装原始素材时，构建会保留已打包的人物。本地构建会把已识别的模型资源写入 `dist/`，公开部署前需确认各素材的分发许可。
+这些适配依赖具体模型的材质分组和骨骼名称。Git 跟踪发布所需的人物模型和贴图，默认忽略 `models/` 中的其他文件。未安装原始素材时，构建会保留已打包的人物。在 `scripts/prepare-fbx.mjs` 中重新生成无骨架人物的蒙皮权重需要 Blender，可通过环境变量 `BLENDER` 指定程序路径。导入工具较新且未安装 Blender 时，若源模型与贴图未变、骨架定义一致且预制资源完整，构建会提示并沿用已打包的人物。本地构建会把已识别的模型资源写入 `dist/`，公开部署前需确认各素材的分发许可。
 
 ## 开发与部署
 
@@ -100,7 +103,9 @@ PLAYWRIGHT_CHANNEL=chromium npm run test:e2e
 
 ## 模型边界与资料
 
-本项目用于教学，器材参数与视觉效果均为近似模型，不代表实际品牌相机。未模拟复杂镜头像差、运动模糊或完整大气散射；鱼眼、折返及镜头倾斜使用实时模式。详细公式、渲染实现与限制见[架构说明](docs/architecture.md)。
+场景以米建模。可用 135 mm 查看杯碟、陶瓶和知更鸟羽毛，用人像「全身」查看鞋底和步道的接触，或在湖畔依次对焦野花、木艇、栈桥和约 3.6 km 外的山体。选择「木艇」时焦点落在近侧船舷。跨越远近景时，景深图会自动使用对数刻度。
+
+器材参数与视觉效果用于摄影教学。复杂镜头像差、完整大气散射和流体运动未模拟，湖面反射与水下衰减采用近似模型。鱼眼、折返及镜头倾斜使用实时模式。详细公式、渲染实现与限制见[架构说明](docs/architecture.md)。
 
 人像使用上文所列的本地人物模型，其余场景主要由程序化几何生成。原始需求见 [writing-block.md](writing-block.md)。
 

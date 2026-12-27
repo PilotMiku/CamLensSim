@@ -7,7 +7,12 @@ playwright-report/
 .env.local
 
 # Locally supplied character assets and generated meshes
-/models/
+/models/*
+!/models/prepared/
+/models/prepared/*
+!/models/prepared/aerith/
+!/models/prepared/aerith-sunny/
+!/models/prepared/tifa/
 
 # Assistant workspace metadata
 /.workbuddy-ai/

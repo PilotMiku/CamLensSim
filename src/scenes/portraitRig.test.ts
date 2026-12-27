@@ -1,16 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import * as T from 'three';
 import { expect, it, vi } from 'vitest';
-import { stances, supportsOpenArms } from './portraitOptions';
+import { stances } from './portraitOptions';
 import { bindPortrait, poseRig } from './portraitRig';
 import { preparedMesh } from './preparedMesh';
 
-const subjects = ['cartethyia','phoebe','phrolova','elysia','maid','lynae','chisa','summer','denia','jahoda'];
-
-it('exposes open arms only for actors with arm joints', () => {
-  for (const id of [...subjects, 'miku', 'furina']) expect(supportsOpenArms(id)).toBe(true);
-  for (const id of ['spring', 'academy']) expect(supportsOpenArms(id)).toBe(false);
-});
+const subjects = ['aerith','aerith-sunny','tifa','cartethyia','phoebe','phrolova','elysia','maid','lynae','chisa','summer','denia','jahoda'];
 
 for (const id of subjects) {
   const path = 'models/prepared/' + id + '/actor.bin';
@@ -20,7 +15,8 @@ for (const id of subjects) {
     try {
       const { geo, parts, bones } = await preparedMesh(id, path);
       const mesh = new T.SkinnedMesh(geo);
-      expect(bones?.length).toBe(19);
+      mesh.name = id;
+      expect(bones?.length).toBe(id === 'tifa' ? 13 : id.startsWith('aerith') ? 49 : 19);
       bindPortrait(mesh, bones!);
       const { skinIndex, skinWeight, position } = geo.attributes;
       const p = new T.Vector3(), rest = new T.Vector3();
@@ -36,7 +32,7 @@ for (const id of subjects) {
         if (!(Math.abs(total - 1) < 1e-6)) invalid++;
         drift = Math.max(drift, mesh.getVertexPosition(i, p).distanceTo(rest.fromBufferAttribute(position, i)));
         const primary = bones![skinIndex.getX(i)].name;
-        if (primary.startsWith('Hand_')) hands[primary.endsWith('L') ? 0 : 1].push(i);
+        if (/^(Hand|Index|Middle|Ring|Pinky|Thumb)/.test(primary)) hands[primary.endsWith('L') ? 0 : 1].push(i);
       }
       expect(invalid).toBe(0);
       expect(drift).toBeLessThan(1e-6);
@@ -60,6 +56,51 @@ for (const id of subjects) {
       expect(Math.max(...standing)).toBeLessThan(.35);
       expect(Math.min(...reach('open'))).toBeGreaterThan(.5);
       expect(reach('relaxed')).toEqual(standing);
+      // Both feet stay level even at unequal stride lengths. The torso can
+      // counter-rotate without skewing the iris line or the ground plane.
+      const bone = (name: string) => mesh.skeleton.getBoneByName(name)!;
+      const pos = (name: string) => bone(name).getWorldPosition(new T.Vector3());
+      for (const stance of stances) {
+        poseRig(mesh,stance,false);
+        mesh.updateMatrixWorld(true);
+        const left = pos('Hand_L'), right = pos('Hand_R');
+        expect(Math.abs(left.y-right.y) + Math.abs(left.z-right.z)).toBeGreaterThan(.026);
+        if (stance.id === 'tilt') expect(left.y).toBeGreaterThan(pos('LowerArm_L').y);
+        if (id === 'tifa') {
+          expect(bone('Hips').quaternion.w).toBe(1);
+        } else {
+          const a = pos('Foot_L'), b = pos('Foot_R');
+          expect(Math.abs(a.y-b.y)).toBeLessThan(.001);
+          if (id === 'elysia') {
+            // The low costume panels used to determine the floor instead of the soles.
+            const bottom = (part: 'hair' | 'cloth') => {
+              let y = Infinity;
+              for (const group of geo.groups) {
+                if (parts[group.materialIndex!].kind !== part) continue;
+                for (let i = group.start; i < group.start + group.count; ++i) {
+                  y = Math.min(y, mesh.getVertexPosition(geo.index!.getX(i), p).y);
+                }
+              }
+              return y;
+            };
+            const sole = bottom('cloth');
+            expect(a.y - sole).toBeCloseTo(.096, 3);
+            expect(bottom('hair')).toBeGreaterThan(sole);
+          }
+          expect(Math.abs(a.z-b.z)).toBeGreaterThan(.048);
+          for (const side of ['L','R']) {
+            const q = bone('Foot_'+side).getWorldQuaternion(new T.Quaternion());
+            expect(new T.Vector3(0,1,0).applyQuaternion(q).y).toBeCloseTo(1,6);
+          }
+        }
+      }
+      if (id.startsWith('aerith')) {
+        const curl = () => bone('Pinky2_L').quaternion.angleTo(new T.Quaternion());
+        const opened = curl();
+        poseRig(mesh, stances[0], false);
+        expect(curl()).toBeGreaterThan(opened+.1);
+        expect(curl()).toBeGreaterThan(bone('Index2_L').quaternion.angleTo(new T.Quaternion()));
+      }
       geo.dispose();
       mesh.skeleton.dispose();
       for (const mat of [mesh.material].flat()) mat.dispose();

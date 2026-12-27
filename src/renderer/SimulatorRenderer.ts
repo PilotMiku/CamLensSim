@@ -8,6 +8,7 @@ import { birdFraming } from '../photography/bird';
 import { ShootingRig } from './shootingRig';
 import { encode } from '../photography/album';
 import { portraitFraming, type PortraitFrame } from '../domain/portraitFraming';
+import { PortraitMotion } from '../scenes/portraitMotion';
 import { disposeScene } from '../scenes/modeling';
 import { patchSolarShadow } from './solarShadow';
 import { sensorNoiseCoefficients } from '../optics/sensorNoise';
@@ -173,6 +174,7 @@ export class SimulatorRenderer {
   private motionTarget?: THREE.WebGLRenderTarget;
   private motionTimer?: ReturnType<typeof setTimeout>;
   private moving = false;
+  private portraitMotion?: PortraitMotion;
   private sceneTarget: THREE.WebGLRenderTarget | null = null;
   private halfColorTarget: THREE.WebGLRenderTarget | null = null;
   private cocTarget: THREE.WebGLRenderTarget | null = null;
@@ -358,7 +360,7 @@ export class SimulatorRenderer {
     });
     this.prefilterMaterial = postMaterial(prefilterShader, {
       tSource: { value: null }, tCoc: { value: null }, sourceTexel: { value: new THREE.Vector2() },
-      threshold: { value: 1 }, classSign: { value: 1 },
+      firstLevel: { value: true }, classSign: { value: 1 },
     });
     this.foregroundMaterial = postMaterial(foregroundShader, {
       tHalfColor: { value: null }, tCoc: { value: null }, tNearRadius: { value: null },
@@ -370,6 +372,7 @@ export class SimulatorRenderer {
     this.glowMaterial = postMaterial({ vertexShader: compositeShader.vertexShader, fragmentShader: glowShader },
       { tColor: { value: null } });
     this.compositeMaterial = postMaterial(compositeShader, {
+      portrait: { value: definition.id === 'portrait' },
       tGlow: { value: null }, opticalEffects: { value: false },
       foregroundSoftness: { value: 0.75 },
       tColor: { value: null },
@@ -712,6 +715,7 @@ export class SimulatorRenderer {
   }
 
   private photoFrame() {
+    this.portraitMotion = undefined;
     if (this.stacking) throw new Error('正在合成，请在合成完成后拍照');
     clearTimeout(this.motionTimer);
     this.moving = false;
@@ -1211,6 +1215,21 @@ export class SimulatorRenderer {
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       if (this.disposed || this.lost || !this.sceneTarget) return;
+      if (this.portraitMotion) {
+        if (!this.paused && !this.traceRequested && this.portraitMotion.preview(performance.now(), () => {
+          // Reprojection assumes static geometry. A turning face has no
+          // valid camera-only motion vector, so start with fresh history.
+          this.historyValid = false;
+          this.renderer.shadowMap.needsUpdate = true;
+          this.renderMovingView();
+        })) {
+          this.renderer.shadowMap.needsUpdate = true;
+          this.invalidate();
+          return;
+        }
+        this.portraitMotion = undefined;
+        this.historyValid = false;
+      }
       if (this.moving && !this.paused) {
         this.renderMovingView();
         return;
@@ -1498,7 +1517,7 @@ export class SimulatorRenderer {
       const source = level === 0 ? this.halfColorTarget! : this.prefilterTargets[index - 1];
       prefilter.tSource.value = source.texture;
       prefilter.sourceTexel.value.set(1 / source.width, 1 / source.height);
-      prefilter.threshold.value = 0.75 * 2 ** level;
+      prefilter.firstLevel.value = level === 0;
       prefilter.classSign.value = index < PREFILTER_LEVELS ? 1 : -1;
       this.renderer.setRenderTarget(target);
       this.renderer.render(this.quadScene, this.quadCamera);
@@ -1664,6 +1683,16 @@ export class SimulatorRenderer {
     await compiled;
   }
 
+  posePortrait(actor: THREE.Group, apply: () => void) {
+    if (this.traceRequested || this.outputSize || this.paused || this.stackView ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      this.portraitMotion = undefined;
+      apply();
+      return;
+    }
+    this.portraitMotion = new PortraitMotion(actor, apply, this.portraitMotion);
+  }
+
   replacePortrait(actor: THREE.Group) {
     this.historyValid = false;
     this.cancelTraceBuild();
@@ -1679,6 +1708,7 @@ export class SimulatorRenderer {
       disposeScene(previous);
     }
     if (previous !== actor) {
+      this.portraitMotion = undefined;
       this.world.scene.add(actor);
       this.attachFisheyeProjection();
     }
@@ -1705,7 +1735,9 @@ export class SimulatorRenderer {
         });
         const previousKey = item.customProgramCacheKey();
         item.customProgramCacheKey = () => `${previousKey}:equisolid-radial-depth-v2:${Number(this.lens.fisheye)}`;
-        item.onBeforeCompile = (shader) => {
+        const compileSurface = item.onBeforeCompile;
+        item.onBeforeCompile = (shader, renderer) => {
+          compileSurface.call(item, shader, renderer);
           patchSolarShadow(shader, this.world.sunlight.sun);
           shader.uniforms.uFisheye = { value: this.lens.fisheye };
           shader.uniforms.uFocalMm = { value: this.lens.focalMm };

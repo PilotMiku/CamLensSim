@@ -26,6 +26,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { makeActor, setActorPose } from './portraitActors';
 import { perchedRobin } from './perchedRobin';
 import { characters, stances } from './portraitOptions';
+import { clampPose } from '../domain/camera';
+import { LAKE } from './lake';
 import { terrainHeight, waterlineRadius } from './outdoor';
 import { disposeScene } from './modeling';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
@@ -71,45 +73,22 @@ describe('photographic scene construction', () => {
     }, 20_000);
   }
 
-  it('offers both studio portraits and locally installed characters', () => {
-    expect(characters.slice(0, 2).map(c => c.id)).toEqual(['spring', 'academy']);
-    expect(characters.map(c => c.id)).toEqual(['spring', 'academy', 'miku', 'furina', 'jahoda', 'cartethyia', 'phoebe', 'phrolova', 'lynae', 'denia', 'chisa', 'summer', 'elysia', 'maid'].filter(id =>
-      characters.some(c => c.id === id)));
+  it('defaults to the regular Aerith outfit and keeps the other imported portraits available', () => {
+    expect(characters[0]).toMatchObject({ id: 'aerith', name: '爱丽丝 · 常态' });
+    expect(characters.map(c => c.id)).toEqual([
+      'aerith', 'aerith-sunny', 'tifa', 'miku', 'furina', 'jahoda', 'cartethyia', 'phoebe',
+      'phrolova', 'lynae', 'denia', 'chisa', 'summer', 'elysia', 'maid',
+    ]);
     const world = SCENES.find(s => s.id === 'portrait')!.create({ renderer: {} as THREE.WebGLRenderer });
     expect(world.scene.getObjectByName('outdoor-portrait-model')).toBeUndefined();
     world.dispose();
   });
 
-  for (const character of characters.slice(0, 2)) {
-    it(`${character.id}: keeps a visible iris in focus for every studio pose`, async () => {
-      const definition = SCENES.find(scene => scene.id === 'portrait')!;
-      const origin = new THREE.Vector3().copy(definition.defaultPose);
-      const focus = new THREE.Vector3().copy(definition.defaultFocusPoint);
-      vi.stubGlobal('ProgressEvent', Event);
-      const data = readFileSync('src/scenes/assets/spring.glb');
-      const download = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(new Uint8Array(data)));
-      try {
-        const actor = await makeActor({ ...character, url: 'https://example.invalid/spring.glb' }, stances[0]);
-        for (const pose of [...stances.slice(0, 3), stances[0]]) {
-          setActorPose(actor, pose);
-          const eyes: THREE.Vector3[] = actor.userData.eyes;
-          expect(eyes[0].distanceTo(focus)).toBeLessThan(1e-6);
-          expect(eyes.some(eye => {
-            const hit = new THREE.Raycaster(origin, eye.clone().sub(origin).normalize()).intersectObject(actor)[0];
-            return hit?.object instanceof THREE.Mesh && hit.object.material.userData.surface === 'eye'
-              && hit.point.distanceTo(eye) < 0.005;
-          }), pose.id).toBe(true);
-        }
-        disposeScene(actor);
-      } finally {
-        download.mockRestore();
-        vi.unstubAllGlobals();
-      }
-    });
-  }
-
-  for (const item of [...characters.slice(2), { id: 'robin' }]) {
-    const path = 'models/prepared/' + item.id + '/actor.bin';
+  const mikuPath = 'models/prepared/miku.bin';
+  for (const item of [...characters, { id: 'robin' }]) {
+    const glb = item.id === 'furina';
+    const path = glb ? 'models/genshin-impact-furina/source/genshin_impact_-_furina.glb'
+      : item.id === 'miku' ? mikuPath : 'models/prepared/' + item.id + '/actor.bin';
     it.skipIf(!existsSync(path))(`${item.id}: imported geometry meets the eye focus target`, async () => {
       const bird = item.id === 'robin';
       const scene = SCENES.find(s => s.id === (bird ? 'animal' : 'portrait'))!;
@@ -117,9 +96,49 @@ describe('photographic scene construction', () => {
       const origin = new THREE.Vector3().copy(scene.defaultPose);
       const download = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(new Uint8Array(readFileSync(path))));
       const textures = vi.spyOn(THREE.TextureLoader.prototype, 'loadAsync').mockResolvedValue(new THREE.Texture());
+      // The GLB embeds its images and loads them via TextureLoader.load.
+      // Keep the original geometry, skin and poses in this Node ray test.
+      const images = glb ? vi.spyOn(THREE.TextureLoader.prototype, 'load').mockImplementation((_, onLoad) => {
+        const texture = new THREE.Texture();
+        queueMicrotask(() => onLoad?.(texture));
+        return texture;
+      }) : null;
+      if (glb) {
+        vi.stubGlobal('self',globalThis);
+        vi.stubGlobal('ProgressEvent',Event);
+      }
       try {
+        const url = glb ? 'https://example.invalid/subject.glb' : path;
         const actor = bird ? await perchedRobin(path, focus)
-          : await makeActor({ id: item.id, name: item.id, url: path }, stances[0]);
+          : await makeActor({ id: item.id, name: item.id, url }, stances[0]);
+        if (['aerith', 'aerith-sunny', 'tifa'].includes(item.id)) {
+          const mesh = actor.children[0] as THREE.SkinnedMesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial[]>;
+          expect(mesh.material.some(m => m.userData.surface === 'hair' && m.alphaTest > 0)).toBe(true);
+          if (item.id === 'tifa') {
+            const p = new THREE.Vector3();
+            let train = Infinity;
+            for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
+              if (mesh.geometry.attributes.position.getX(i) < .5) continue;
+              mesh.getVertexPosition(i, p).applyMatrix4(mesh.matrixWorld);
+              train = Math.min(train, p.y);
+            }
+            expect(train).toBeGreaterThanOrEqual(0);
+            expect(train).toBeLessThan(.002);
+          }
+          for (const pose of [...stances.slice(1), stances[0]]) {
+            setActorPose(actor, pose);
+            const eyes: THREE.Vector3[] = actor.userData.eyes;
+            expect(eyes).toHaveLength(2);
+            expect(eyes[0].distanceTo(focus)).toBeLessThan(1e-6);
+            expect(new THREE.Box3().setFromObject(actor, true).min.y).toBeCloseTo(0, 5);
+            expect(eyes.some(eye => {
+              const ray = new THREE.Raycaster(origin, eye.clone().sub(origin).normalize());
+              const hit = ray.intersectObject(mesh)[0];
+              return hit?.face && mesh.material[hit.face.materialIndex].userData.surface === 'eye'
+                && hit.point.distanceTo(eye) < .001;
+            }), pose.id).toBe(true);
+          }
+        }
         if (item.id === 'chisa' || item.id === 'summer') {
           const mesh = actor.children[0] as THREE.SkinnedMesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial[]>;
           const hair = mesh.material.filter(m => m.userData.surface === 'hair');
@@ -134,18 +153,22 @@ describe('photographic scene construction', () => {
         const ray = new THREE.Raycaster(origin, focus.clone().sub(origin).normalize());
         const hits = ray.intersectObject(actor);
         expect(hits[0].point.distanceTo(focus)).toBeLessThan(0.01);
-        if (!bird) expect((hits[0].object as THREE.Mesh<THREE.BufferGeometry, THREE.Material[]>)
+        if (bird) {
+          const instance = scene.create({renderer:{} as THREE.WebGLRenderer,robin:actor});
+          try { checkPerch(instance.scene); checkTargets(instance.scene, 'animal'); } finally { instance.dispose(); }
+        } else expect((hits[0].object as THREE.Mesh<THREE.BufferGeometry, THREE.Material[]>)
           .material[hits[0].face!.materialIndex].userData.surface).toBe('eye');
-        disposeScene(actor);
+        if (!bird) disposeScene(actor);
       } finally {
         download.mockRestore();
         textures.mockRestore();
+        images?.mockRestore();
+        if (glb) vi.unstubAllGlobals();
       }
     });
   }
 
   // Use the actual downloaded geometry when present. Node has no image decoder.
-  const mikuPath = 'models/prepared/miku.bin';
   async function subject(id: string) {
     if (id !== 'portrait') return undefined;
     const data = readFileSync(mikuPath);
@@ -320,6 +343,10 @@ describe('photographic scene construction', () => {
     const frameRay = new THREE.Raycaster(framePoint, new THREE.Vector3(0, 0, -1), 0, 0.6);
     expect(frameRay.intersectObject(window, true).length).toBeGreaterThan(0);
     const physical = createPathTracingScene(instance);
+    expect(instance.studioFill?.parent).toBe(instance.scene);
+    const softboxes = physical.scene.children.filter(child => child.name === 'atelier-softbox');
+    expect(softboxes).toHaveLength(1);
+    expect(softboxes[0]).toMatchObject({ width: 2.48, height: 1.9 });
     const glass = physical.scene.getObjectByName('atelier-window-glass') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>;
     expect(glass.material.transmission).toBe(1);
     expect((glass.material as THREE.MeshPhysicalMaterial & { castShadow: boolean }).castShadow).toBe(false);
@@ -387,14 +414,9 @@ describe('photographic scene construction', () => {
     expect(dispose).toHaveBeenCalledOnce();
   });
 
-  it('models the robin at its actual small scale instead of a half-metre subject', () => {
-    const instance = SCENES.find((scene) => scene.id === 'animal')!.create({ renderer: {} as THREE.WebGLRenderer });
-    instance.scene.updateMatrixWorld(true);
-    const bird = instance.scene.getObjectByName('life-size-robin')!;
-    const size = new THREE.Box3().setFromObject(bird).getSize(new THREE.Vector3());
-    expect(size.y).toBeGreaterThan(0.14);
-    expect(size.y).toBeLessThan(0.19);
-    instance.dispose();
+  it('sizes the fallback robin by bill-to-tail length and supports both feet', () => {
+    const instance = SCENES.find(scene=>scene.id==='animal')!.create({ renderer: {} as THREE.WebGLRenderer });
+    try { checkPerch(instance.scene); } finally { instance.dispose(); }
   });
 
   it('releases shared geometry, materials and textures only once', () => {
@@ -436,4 +458,107 @@ it('keeps every wildflower attached to its tilted stem above the soil', () => {
       expect(point.y).toBeLessThan(terrainHeight(point.x,point.z));
     }
   } finally { world.dispose(); }
+});
+
+function checkPerch(scene: THREE.Scene) {
+  scene.updateMatrixWorld(true);
+  const bird = scene.getObjectByName('life-size-robin')!;
+  const perch = scene.getObjectByName('robin-perch')!;
+  const { bill, tail, feet } = bird.userData;
+  expect(bill.distanceTo(tail)).toBeCloseTo(.14,5);
+  const bounds = new THREE.Box3().setFromObject(bird,true);
+  expect(bounds.max.y-bounds.min.y).toBeGreaterThan(.073);
+  expect(bounds.max.y-bounds.min.y).toBeLessThan(.115);
+  expect(feet).toHaveLength(2);
+  for (const pad of feet) {
+    const ray = new THREE.Raycaster(pad.clone().add(new THREE.Vector3(0,.03,0)),new THREE.Vector3(0,-1,0));
+    const contact = ray.intersectObject(perch)[0];
+    expect(contact).toBeDefined();
+    expect(contact.point.distanceTo(pad)).toBeLessThan(.0028);
+  }
+}
+
+it('keeps the camera above the terrain and focus shortcuts on the visible landscape', () => {
+  const definition = SCENES.find(scene=>scene.id==='outdoor')!;
+  const instance = definition.create({ renderer: {} as THREE.WebGLRenderer });
+  try {
+    const scene = instance.scene;
+    scene.updateMatrixWorld(true);
+    for (const z of [17,8,0,-24]) {
+      const pose = clampPose({...definition.defaultPose,y:0,z},definition.poseLimits);
+      expect(pose.y).toBeGreaterThan(terrainHeight(pose.x,pose.z)+definition.cameraNear);
+    }
+    checkTargets(scene, 'outdoor');
+    const range = new THREE.Box3().setFromObject(scene.getObjectByName('eroded-alpine-massif')!);
+    expect(range.max.y-LAKE.y).toBeGreaterThan(600);
+    expect(range.min.z).toBeLessThan(-3500);
+    const lake = scene.getObjectByName('alpine-lake-reflection') as Reflector;
+    const { position, waterDepth } = lake.geometry.attributes;
+    let error = 0;
+    for (let i=0;i<position.count;i++) {
+      const p = new THREE.Vector3().fromBufferAttribute(position,i).applyMatrix4(lake.matrixWorld);
+      error = Math.max(error,Math.abs(waterDepth.getX(i)-Math.max(0,LAKE.y-terrainHeight(p.x,p.z))));
+    }
+    expect(error).toBeLessThan(.00001);
+    const ripples = (lake.material as THREE.ShaderMaterial).uniforms.rippleMap.value;
+    const dispose = vi.spyOn(ripples,'dispose');
+    instance.dispose();
+    expect(dispose).toHaveBeenCalledOnce();
+  } finally {
+    if (instance.scene.children.length) instance.dispose();
+  }
+});
+
+it('seats the tea service, apples and book covers and attaches every blossom', () => {
+  const instance = SCENES[0].create({ renderer: {} as THREE.WebGLRenderer });
+  try {
+    const scene = instance.scene;
+    scene.updateMatrixWorld(true);
+    const bounds = (name: string) => new THREE.Box3().setFromObject(scene.getObjectByName(name)!, true);
+    checkTargets(scene, 'indoor');
+    const top = bounds('tabletop').max.y;
+    for (const name of ['orchard-bowl','pouring-jug','clothbound-books']) {
+      expect(bounds(name).min.y,name).toBeCloseTo(top,3);
+    }
+    for (const name of ['fluted-vase','tea-saucer']) expect(bounds(name).min.y).toBeCloseTo(top+.005,3);
+    expect(bounds('tea-cup').min.y).toBeCloseTo(top+.013,3);
+    const apples = scene.getObjectByName('orchard-bowl')!.children.filter(child=>child.name==='orchard-apple');
+    expect(apples).toHaveLength(4);
+    for (const apple of apples) {
+      const bottom = new THREE.Box3().setFromObject(apple,true).min.y;
+      expect(bottom).toBeCloseTo(top+.013,5);
+    }
+    const flowers = scene.getObjectByName('white-flowering-branches') as THREE.InstancedMesh;
+    const stems = scene.getObjectByName('bouquet-pedicels') as THREE.InstancedMesh;
+    expect(flowers.count).toBe(stems.count);
+    const matrix = new THREE.Matrix4(), tip = new THREE.Vector3(), bloom = new THREE.Vector3();
+    for (let i=0;i<flowers.count;i++) {
+      flowers.getMatrixAt(i,matrix);
+      bloom.setFromMatrixPosition(matrix);
+      stems.getMatrixAt(i,matrix);
+      tip.set(0,.5,0).applyMatrix4(matrix);
+      expect(bloom.distanceTo(tip)).toBeLessThan(.00001);
+    }
+  } finally { instance.dispose(); }
+});
+
+function checkTargets(scene: THREE.Scene, id: string) {
+  const definition = SCENES.find(s => s.id === id)!;
+  const camera = new THREE.Vector3().copy(definition.defaultPose);
+  scene.updateMatrixWorld(true);
+  for (const mark of definition.landmarks) {
+    // The eyes are tested separately for each loaded character and pose.
+    if (id === 'portrait' && mark.id === 'eyes') continue;
+    const point = new THREE.Vector3().copy(mark.position);
+    const ray = new THREE.Raycaster(camera, point.clone().sub(camera).normalize(), 0, definition.cameraFar);
+    const hit = ray.intersectObject(scene, true)[0];
+    expect(hit, mark.id).toBeDefined();
+    const tolerance = mark.id === 'mountain' ? 1 : id === 'outdoor' ? .018 : .003;
+    expect(hit.point.distanceTo(point), mark.id).toBeLessThan(tolerance);
+  }
+}
+
+it('keeps the cherry blossom and path focus references on the garden geometry', () => {
+  const world = SCENES.find(s => s.id === 'portrait')!.create({ renderer: {} as THREE.WebGLRenderer });
+  try { checkTargets(world.scene, 'portrait'); } finally { world.dispose(); }
 });

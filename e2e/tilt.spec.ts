@@ -8,7 +8,7 @@ test('tilted CoC shader agrees with the thin-lens model across tilt, shift and i
   page.on('pageerror', e => errors.push(e.message));
   await page.goto('/');
   await expect(page.getByTestId('canvas-host')).toHaveAttribute('data-status', 'ready');
-  const maxError = await page.evaluate(async () => {
+  const result = await page.evaluate(async () => {
     const threeModule = '/node_modules/.vite/deps/three.js';
     const opticsModule = '/src/optics/calculate.ts';
     const shaderModule = '/src/renderer/depthOfField.ts';
@@ -48,14 +48,30 @@ test('tilted CoC shader agrees with the thin-lens model across tilt, shift and i
             const slope = (2 * (y + 0.5) / size - 1 + shift) * Math.tan(Math.PI / 12);
             const expected = signedTiltBlurMm(24, 3.5, focus, tilt, object, slope) / 2;
             const actual = pixels[4 * (y * size + x)];
-            if (!Number.isFinite(actual)) return Infinity;
+            if (!Number.isFinite(actual)) throw new Error('Non-finite circle of confusion');
             maxError = Math.max(maxError, Math.abs(actual - expected));
           }
         }
-      return maxError;
+      // Check reconstructed metric depth separately from quantisation of
+      // the input texel. The alpine scene uses a 71,000:1 clipping ratio.
+      const zNear = .1, zFar = 7100;
+      material.uniforms.nearPlane.value = zNear;
+      material.uniforms.farPlane.value = zFar;
+      let distanceError = 0;
+      for (const metres of [16, 64, 3565, 5050]) {
+        depthPixels.fill(zFar * (metres-zNear) / (metres*(zFar-zNear)));
+        depth.needsUpdate = true;
+        renderer.render(scene, camera);
+        renderer.readRenderTargetPixels(target, 0, 0, size, size, pixels);
+        const d = depthPixels[0];
+        const expected = zNear*zFar / (zFar - d*(zFar-zNear));
+        distanceError = Math.max(distanceError, Math.abs(pixels[1]-expected));
+      }
+      return { maxError, distanceError };
     } finally { geometry.dispose(); material.dispose(); target.dispose(); depth.dispose(); renderer.dispose(); }
   });
-  expect(maxError).toBeLessThan(1e-5);
+  expect(result.maxError).toBeLessThan(1e-5);
+  expect(result.distanceError).toBeLessThan(.005);
   await page.getByLabel('镜头预设').selectOption('ts-24');
   await page.getByRole('button', { name: '自动跟焦', exact: true }).click();
   await page.getByLabel('对焦距离', { exact: true }).fill('3');

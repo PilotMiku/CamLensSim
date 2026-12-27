@@ -5,9 +5,10 @@ import * as THREE from 'three';
 import { DEFAULT_POSE_LIMITS } from '../domain/camera';
 import type { SceneDefinition } from './types';
 import { createModeling, disposeScene, type Point } from './modeling';
-import { barkMaterial, branchGeometry, cherryTree, blossomGeometry, petalGeometry, foliageMaterial, leafSpray, meadow } from './botanical';
+import { barkMaterial, branchGeometry, cherryTree, floweringSpray, petalGeometry, foliageMaterial, leafSpray, meadow } from './botanical';
 import { makeBroadleafTree, seededRandom } from './helpers';
 import { woodland } from './woodland';
+import { addParkBench } from './joinery';
 
 // Shared world-space focus target for all imported characters, in metres.
 const eyePoint = { x: -0.00689, y: 1.57552, z: 0.08424 };
@@ -20,8 +21,8 @@ export const portraitScene: SceneDefinition = {
   defaultFocusPoint: eyePoint,
   landmarks: [
     { id: 'eyes', label: '人物 · 眼睛', position: eyePoint },
-    { id: 'blossom', label: '樱花枝', position: { x: -0.6, y: 1.92, z: -0.7 } },
-    { id: 'path', label: '远景 · 林荫步道', position: { x: 0.9, y: 0.06, z: -7.5 } },
+    { id: 'blossom', label: '樱花枝', position: { x: -.39989, y: 1.80990, z: -.90919 } },
+    { id: 'path', label: '远景 · 林荫步道', position: { x: .55090, y: .00286, z: -7.51277 } },
   ],
   create({ portraitActor }) {
     const scene = new THREE.Scene();
@@ -34,7 +35,7 @@ export const portraitScene: SceneDefinition = {
     const green = foliageMaterial();
     const floor = woodland(scene,true,bark,green);
     // The canopy sits behind and above the subject, leaving the eye ray unobstructed.
-    for (const [x, z, height, seed] of [[-1.28, -1.65, 3.2, 714], [0.90, -3.2, 3.1, 862], [-0.4, -5.8, 3.3, 937]] as const) {
+    for (const [x, z, height, seed] of [[-1.28, -1.65, 3.2, 714], [2.17, -3.2, 3.48, 862], [-1.15, -5.8, 3.3, 937]] as const) {
       const tree = cherryTree(seed, height, bark);
       tree.position.set(x, -0.30, z);
       tree.rotation.y = seed * 0.04;
@@ -46,15 +47,23 @@ export const portraitScene: SceneDefinition = {
       tree.position.set(x, floor.height(x,z)-.08, z);
       scene.add(tree);
     }
-    const bough: Point[] = [[-1.3, 1.14, -1.65], [-0.58, 1.62, -1.16], [0, 1.99, -1.0], [1.3, 2.16, -1.5]];
+    // Stagger the far trunks on both verges of the bend. Sample the same
+    // height field as the walking surface, including the bank beyond 7 m.
+    const grove = seededRandom(3287);
+    for (let i=0;i<18;i++) {
+      const z = -9.5 - Math.floor(i/2)*2.4 - grove()*1.4;
+      const x = floor.center(z) + (i%2 ? -1 : 1)*(1.55+grove()*3.1);
+      const tree = makeBroadleafTree(4.6+grove()*3.6, 1667+i, bark, green, true);
+      tree.position.set(x, floor.height(x,z), z);
+      scene.add(tree);
+    }
+    addParkBench(scene, [1.76, floor.height(1.76,-5.16), -5.16]);
+    const bough: Point[] = [[-1.375, 1.14, -1.71], [-0.58, 1.62, -1.16], [0, 1.99, -1.0], [1.3, 2.16, -1.5]];
     mesh(branchGeometry(bough, 0.07, 0.012, 64), bark);
     scene.add(leafSpray(bough, 641, green, 42, 0.046));
-    const bloom = new THREE.InstancedMesh(blossomGeometry(5, true), new THREE.MeshPhysicalMaterial({
-      vertexColors: true, side: THREE.DoubleSide, roughness: 0.84, sheen: 0.36,
-      sheenColor: new THREE.Color('#ffd3df') }), 800);
-    const bud = new THREE.Object3D(), spray = seededRandom(529);
+    const bloom = floweringSpray(20*32,true,bark);
+    const spray = seededRandom(529);
     const arch = new THREE.CatmullRomCurve3(bough.map(p=>new THREE.Vector3(...p)));
-    const petalTint = new THREE.Color();
     for (let i = 0; i < 20; i++) {
       const origin = arch.getPointAt(.27+i*.031);
       const {x,y}=origin;
@@ -62,19 +71,9 @@ export const portraitScene: SceneDefinition = {
         [x + spray() * 0.28 - 0.22, y + spray() * 0.32 - 0.10, -0.91]];
       mesh(branchGeometry(twig, 0.007, 0.001, 10), bark);
       const floweringTip = new THREE.CatmullRomCurve3(twig.map(p=>new THREE.Vector3(...p)));
-      const shade = .5+.5*Math.sin(i*2.4);
-      for (let j = 0; j < 40; j++) {
-        floweringTip.getPoint(.38+.62*spray(),bud.position);
-        bud.position.add(new THREE.Vector3(spray() - 0.5, spray() - 0.5, spray() - 0.5).multiplyScalar(0.065));
-        bud.rotation.set(spray() * 2, spray() * 3, spray() * 6);
-        bud.scale.setScalar(0.017 + spray() * 0.024);
-        bud.updateMatrix();
-        bloom.setMatrixAt(i * 40 + j, bud.matrix);
-        bloom.setColorAt(i*40+j,petalTint.setRGB(1,.63+.36*shade,.74+.23*shade));
-      }
+      for (let j=0;j<32;j++) bloom.plant(floweringTip.getPointAt(.21+.79*(j+spray())/32),spray);
     }
-    bloom.castShadow = bloom.receiveShadow = true;
-    scene.add(bloom);
+    bloom.addTo(scene);
     scene.add(meadow(floor.height, 682, [-7, 7, -14, 4], 9500, floor.edge));
     const fallenPetal = petalGeometry().translate(0, -.5, 0).rotateX(-Math.PI/2);
     const petals = new THREE.InstancedMesh(fallenPetal,
@@ -99,7 +98,7 @@ export const portraitScene: SceneDefinition = {
     positionAfternoonSun(sun, 10, sky.sunDirection);
     sun.castShadow = true;
     sun.shadow.mapSize.set(4096, 4096);
-    Object.assign(sun.shadow.camera, { left: -1.4, right: 1.4, top: 1.4, bottom: -1.4, near: 0.5, far: 30 });
+    Object.assign(sun.shadow.camera, { left: -2.68, right: 2.68, top: 2.68, bottom: -2.68, near: 0.5, far: 30 });
     sun.shadow.camera.updateProjectionMatrix();
     sun.shadow.bias = -0.000065;
     sun.shadow.normalBias = 0.0016;

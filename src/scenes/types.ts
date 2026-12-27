@@ -23,7 +23,9 @@ export interface SunlightVolume {
 }
 
 export interface SceneInstance {
-  /** Indoor counterpart of the raster hemisphere fill, sampled inside the room. */
+  /** Closed sets keep secondary rays inside the geometry for more bounces. */
+  enclosed?: boolean;
+  /** Shared rectangular fill, sampled inside the room. */
   studioFill?: import('three').RectAreaLight;
   sky?: ReturnType<typeof import('./afternoonSky').createAfternoonSky>;
   sunlight: SunlightVolume;

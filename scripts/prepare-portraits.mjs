@@ -72,14 +72,34 @@ if (existsSync(base + '.pmx') || existsSync(base + '.rar')) {
     }
     return { name, parent, position };
   });
-  const header = Buffer.from(JSON.stringify({ vertices, materials, bones }));
+  // Discard unreferenced PMX vertices. Some editor placeholders have a
+  // Z coordinate above 1e38. A small rotation can turn that into an extreme
+  // floor height, even though no triangle ever uses the vertex.
+  const used = new Uint8Array(vertices), remap = new Uint16Array(vertices);
+  for (let i = 0; i < size; i += 2) used[indices.readUInt16LE(i)] = 1;
+  let kept = 0;
+  for (let i = 0; i < vertices; i++) {
+    if (!used[i]) continue;
+    remap[i] = kept;
+    if (kept !== i) {
+      attributes.copy(attributes, kept*32, i*32, (i+1)*32);
+      joints.copy(joints, kept*8, i*8, (i+1)*8);
+      weights.copy(weights, kept*16, i*16, (i+1)*16);
+    }
+    kept++;
+  }
+  for (let i = 0; i < size; i += 2) indices.writeUInt16LE(remap[indices.readUInt16LE(i)], i);
+  const header = Buffer.from(JSON.stringify({ vertices: kept, materials, bones }));
   const prefix = Buffer.alloc(4 + Math.ceil(header.length / 4) * 4, 32);
   prefix.writeUInt32LE(prefix.length);
   header.copy(prefix, 4);
-  const packed = Buffer.concat([prefix, attributes, joints, weights, indices]);
+  const packed = Buffer.concat([prefix, attributes.subarray(0, kept*32), joints.subarray(0, kept*8),
+    weights.subarray(0, kept*16), indices]);
   if (!existsSync(output) || !readFileSync(output).equals(packed)) {
     mkdirSync('models/prepared', { recursive: true });
     writeFileSync(output, packed);
   }
 }
 await import('./prepare-fbx.mjs');
+
+await import('./prepare-ffvii.mjs');

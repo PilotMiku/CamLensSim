@@ -10,14 +10,18 @@ export interface TraceGeometry {
 
 // The tracer defaults to one triangle per leaf. Small groups reduce both
 // traversal depth and GPU node texture memory without simplifying the mesh.
-export function traceBvhBuilder(signal: AbortSignal, print = false) {
+export function traceBvhBuilder(signal: AbortSignal, usage: 'preview' | 'interior' | 'print' = 'preview') {
   return {
     async generate(geometry: BufferGeometry, options: BVHOptions = {}) {
       signal.throwIfAborted();
       const { onProgress, maxLeafTris: _legacy, ...rest } = options;
-      // A print reuses one hierarchy over all tiles and paths. Pay the
-      // surface-area heuristic cost there, keep interactive starts cheap.
-      const settings = { ...rest, indirect: true, strategy: print ? SAH : CENTER, maxLeafSize: print ? 4 : 6 };
+      // In a closed room, secondary rays keep hitting walls, shelves and
+      // fittings. Reducing overlap pays off even at preview sample counts.
+      const settings = {
+        ...rest, indirect: true,
+        strategy: usage === 'preview' ? CENTER : SAH,
+        maxLeafSize: usage === 'print' ? 4 : 6,
+      };
       let worker: Worker | undefined;
       let abort: (() => void) | undefined;
       try {

@@ -12,6 +12,8 @@ export interface PoseLimits {
   maxY: number;
   minZ: number;
   maxZ: number;
+  /** Optional terrain clearance in world coordinates. */
+  floorHeight?: (x: number, z: number) => number;
   maxPitch: number;
   minPitch: number;
 }
@@ -54,10 +56,11 @@ export function wrapDegrees(degrees: number): number {
 }
 
 export function clampPose(pose: CameraPose, limits: PoseLimits = DEFAULT_POSE_LIMITS): CameraPose {
+  const x = clamp(finite(pose.x, 0), limits.minX, limits.maxX);
+  const z = clamp(finite(pose.z, 2.4), limits.minZ, limits.maxZ);
+  const floor = Math.max(limits.minY, limits.floorHeight?.(x,z) ?? limits.minY);
   return {
-    x: clamp(finite(pose.x, 0), limits.minX, limits.maxX),
-    y: clamp(finite(pose.y, 1.3), limits.minY, limits.maxY),
-    z: clamp(finite(pose.z, 2.4), limits.minZ, limits.maxZ),
+    x, y: clamp(finite(pose.y, 1.3), floor, limits.maxY), z,
     yawDeg: wrapDegrees(finite(pose.yawDeg, 0)),
     pitchDeg: clamp(finite(pose.pitchDeg, 0), limits.minPitch, limits.maxPitch),
   };

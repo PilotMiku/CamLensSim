@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createModeling } from './modeling';
 import { createSurface, fbm2D } from './textures';
 import { seededRandom } from './helpers';
+import { fitRobin, ROBIN_EYE } from './robinScale';
 import { organicGeometry } from './organicGeometry';
 
 const BODY_ROWS = 144;
@@ -174,9 +175,7 @@ function contourPlumage(body: THREE.BufferGeometry, random: () => number) {
 export function createRobin() {
   const bird = new THREE.Group();
   bird.name = 'life-size-robin';
-  bird.position.set(0, 2.05, 0);
   bird.rotation.y = Math.PI / 2 - 0.38;
-  bird.scale.setScalar(0.4);
   const model = createModeling(bird), rand = seededRandom(41629);
 
   // Soft, overlapping feather shingles rather than reptile-like scales.
@@ -357,5 +356,10 @@ export function createRobin() {
     toe([[x, -0.146, 0.020], [x + side * 0.008, -0.156, -0.010], [x, -0.166, -0.014]], 0.0032, leg);
     toe([[x, -0.165, -0.014], [x, -0.173, -0.006], [x, -0.174, 0.004]], 0.0017, claw, true);
   }
-  return bird;
+  const tailTip = new THREE.Vector3(0,1,0);
+  tail.getMatrixAt(5,transform.matrix);
+  tailTip.applyMatrix4(transform.matrix);
+  return fitRobin(bird,ROBIN_EYE,new THREE.Vector3(-.0527,.1815,.092),
+    new THREE.Vector3(0,.165,.158),tailTip,
+    [new THREE.Vector3(-.036,-.152,.031),new THREE.Vector3(.036,-.152,.031)]);
 }

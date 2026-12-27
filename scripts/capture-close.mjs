@@ -19,7 +19,7 @@ await page.evaluate(() => {
   select.dispatchEvent(new Event('change', { bubbles: true }));
 });
 const labels = { indoor: '室内静物', outdoor: '室外高山湖畔', portrait: '室外人像', animal: '林间知更鸟' };
-await page.selectOption('.scene-picker select', { label: labels[scene] });
+await page.getByLabel('选择场景').selectOption({ label: labels[scene] });
 await page.waitForSelector('[data-testid="canvas-host"][data-status="ready"]');
 await page.waitForTimeout(2500);
 if (riseMs > 0) {

@@ -8,9 +8,11 @@ export function woodland(scene: T.Scene, garden: boolean, bark: T.Material, foli
   const seed = garden ? 427 : 139;
   const rand = seededRandom(seed);
   const level = garden ? -0.01 : -0.2;
-  const lift = garden ? 0.013 : 0.008;
-  const center = (z: number) => (garden ? 0.65 + 0.65 * Math.sin(z * 0.15) : 1.1 + 0.36 * Math.sin((z + 1) * 0.37));
-  const width = (z: number) => (garden ? 0.85 : 0.6) + 0.045 * Math.sin(3.5 * z) + 0.025 * Math.sin(7 * z);
+  const lift = garden ? .010 : .008;
+  const center = (z: number) => garden
+    ? .42 + .32 * Math.sin(z * .15) - 4.2 * T.MathUtils.smoothstep(-z, 8, 22)
+    : 1.1 + .36 * Math.sin((z + 1) * .37);
+  const width = (z: number) => (garden ? .97 : .6) + 0.045 * Math.sin(3.5 * z) + 0.025 * Math.sin(7 * z);
   const edge = (x: number, z: number) => Math.abs(x - center(z)) - width(z);
   const height = (x: number, z: number) => {
     const bank = T.MathUtils.smoothstep(-z, 7, 26);
@@ -83,7 +85,8 @@ export function woodland(scene: T.Scene, garden: boolean, bark: T.Material, foli
     color = new T.Color();
   for (let b = 0; b < bushes; b++) {
     const z = -3 - rand() * 18;
-    const x = center(z) + (b % 2 ? -1 : 1) * (width(z) + 0.68 + rand() * 9);
+    let x = center(z) + (b % 2 ? -1 : 1) * (width(z) + 0.68 + rand() * 9);
+    if (garden && z > -7 && x > 0 && x < 2.8) x += 2; // bench and approach
     const size = (0.8 + rand() * 2.4) * (garden ? 0.83 : 1.14);
     base.set(x, height(x, z) - 0.075, z);
     const hue = 0.19 + rand() * 0.12;
@@ -101,7 +104,7 @@ export function woodland(scene: T.Scene, garden: boolean, bark: T.Material, foli
           slot = k * perShoot + m;
         pose.position.copy(base).addScaledVector(axis, t);
         pose.rotation.set(0, a + m * 2.4, 0.8 + rand() * 1.1, 'YXZ');
-        pose.scale.setScalar((0.17 + 0.16 * rand()) * Math.sqrt(size));
+        pose.scale.setScalar((.075 + .086*rand()) * Math.sqrt(size));
         pose.updateMatrix();
         leaves.setMatrixAt(slot, pose.matrix);
         leaves.setColorAt(slot, color.setHSL(hue + 0.04 * rand(), 0.32, 0.37 + 0.26 * t));
@@ -113,6 +116,7 @@ export function woodland(scene: T.Scene, garden: boolean, bark: T.Material, foli
   scene.add(stems, leaves);
   return {
     height,
+    center,
     edge,
     pathHeight: (x: number, z: number) =>
       height(x, z) + Math.max(0, lift - 0.024 * T.MathUtils.smoothstep(Math.abs(x - center(z)) / width(z), 0.62, 1)),

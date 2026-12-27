@@ -194,3 +194,84 @@ test('refocusing preserves lit foreground radiance and opaque coverage with wide
   expect(edge.layer[3]).toBeLessThan(.75);
   expect(edge.fill[2]).toBeGreaterThan(4 * edge.fill[0]);
 });
+
+test('a one-pixel strand conserves area and transmits the blurred background at a mixed edge', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByTestId('canvas-host')).toHaveAttribute('data-status','ready');
+  const result = await page.evaluate(async () => {
+    const lib = '/node_modules/.vite/deps/three.js', path = '/src/renderer/depthOfField.ts';
+    const T = await import(lib);
+    const { cocShader, prefilterShader, compositeShader } = await import(path);
+    const r = new T.WebGLRenderer(), camera = new T.Camera(), scene = new T.Scene();
+    const quad = new T.Mesh(new T.PlaneGeometry(2,2));
+    scene.add(quad);
+    const resources = [quad.material, quad.geometry];
+    const w = 64, h = 16, near = .05, far = 50;
+    const encode = (z: number) => far*(z-near)/(z*(far-near));
+    const texture = (sample: (x: number,y: number) => number[]) => {
+      const data = new Float32Array(w*h*4);
+      for (let y=0;y<h;y++) for (let x=0;x<w;x++) data.set(sample(x,y),4*(w*y+x));
+      const t = new T.DataTexture(data,w,h,T.RGBAFormat,T.FloatType);
+      t.needsUpdate = true;
+      resources.push(t);
+      return t;
+    };
+    const draw = (shader: object, args: Record<string,unknown>, divisor: number) => {
+      const target = new T.WebGLRenderTarget(w/divisor,h/divisor, {
+        type:T.FloatType, minFilter:T.NearestFilter, magFilter:T.NearestFilter,
+      });
+      const uniforms = Object.fromEntries(Object.entries(args).map(([k,value])=>[k,{value}]));
+      quad.material = new T.ShaderMaterial({ ...shader,uniforms,depthTest:false,depthWrite:false });
+      resources.push(quad.material,target);
+      r.setRenderTarget(target);
+      r.render(scene,camera);
+      return target;
+    };
+    const read = (target: import('three').WebGLRenderTarget,x: number,y: number) => {
+      const sample = new Float32Array(4);
+      r.readRenderTargetPixels(target,x,y,1,1,sample);
+      return Array.from(sample);
+    };
+    try {
+      const lens = { focalMm:135, aperture:1.8, sensorWidthMm:36, fullWidthPx:w, nearPlane:near, farPlane:far,
+        inverseFocusM:.25, imageDistanceMm:135*4000/3865, texel:new T.Vector2(1/w,1/h), diffractionMm:0 };
+      const coc = draw(cocShader,{ ...lens,
+        tDepth:texture((x,y)=>[encode(x===0 && y===0 ? 1 : 4),0,0,1]) },2);
+      const nearLayer = draw(prefilterShader,{ firstLevel:true, tCoc:coc.texture, classSign:-1,
+        sourceTexel:new T.Vector2(2/w,2/h), tSource:texture(()=>[1,0,0,0]) },4);
+      const wider = draw(prefilterShader,{ firstLevel:false,tCoc:coc.texture,classSign:-1,
+        sourceTexel:new T.Vector2(4/w,4/h), tSource:nearLayer.texture },8);
+      // A red, sharply focused lock has 50% coverage at the boundary.
+      // The pinhole image is green, but the background bokeh is blue.
+      const tDepth = texture(x=>[encode(x<w/2 ? 1 : 4),0,0,1]);
+      const focused = { ...lens,tDepth,inverseFocusM:1,imageDistanceMm:135*1000/865 };
+      const edge = draw(cocShader,focused,2);
+      const input = texture(x=>x===w/2-1 ? [.5,.5,0,.5] : x<w/2 ? [1,0,0,0] : [0,1,0,1]);
+      // Another lock hides every background tap three pixels away.
+      const loopDepth = texture(x=>[encode(x<w/2+4 ? 1 : 4),0,0,1]);
+      const loop = draw(cocShader,{ ...focused, tDepth:loopDepth },2);
+      const compose = (portrait: boolean, obscured = false) => {
+        const frame = draw(compositeShader,{...focused,tDepth:obscured ? loopDepth : tDepth,
+          tColor:input,tCoc:obscured ? loop.texture : edge.texture,
+          portrait,dofEnabled:true,tForeground:texture(()=>[0,0,0,0]),tBlur:texture(()=>[0,0,1,1]),
+          resolution:new T.Vector2(w,h),halfSize:new T.Vector2(w/2,h/2)},1);
+        return read(frame,w/2-1,h/2);
+      };
+      return { nearest:read(coc,0,0), first:read(nearLayer,0,0), second:read(wider,0,0),
+        normal:compose(false), strand:compose(true), loop:compose(true,true), error:r.getContext().getError() };
+    } finally {
+      for (const resource of resources) resource.dispose();
+      r.dispose();
+    }
+  });
+  expect(result.error).toBe(0);
+  expect(result.nearest[2]).toBeCloseTo(.75,4);
+  expect(result.first[3]).toBeCloseTo(1/16,4);
+  expect(result.second[3]).toBeCloseTo(1/64,4);
+  expect(result.second[0]).toBeCloseTo(1,4);
+  expect(result.normal[1]).toBeCloseTo(.5,4);
+  expect(result.strand[0]).toBeCloseTo(.5,4);
+  expect(result.strand[1]).toBeCloseTo(0,4);
+  expect(result.strand[2]).toBeCloseTo(.5,4);
+  expect(result.loop).toEqual(result.strand);
+});

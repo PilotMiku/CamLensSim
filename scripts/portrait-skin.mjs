@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -48,6 +48,14 @@ export function skeleton(id) {
 
 const script = fileURLToPath(new URL('./rig-trial/auto.py',import.meta.url));
 export const rigInputs = [import.meta.filename,script];
+const app = '/Applications/Blender.app/Contents/MacOS/Blender';
+const blender = process.env.BLENDER || (existsSync(app) ? app : 'blender');
+let missing;
+export function missingBlender() {
+  // Do not mask a broken explicit BLENDER setting or a failed bind.
+  return !process.env.BLENDER && (missing ??= spawnSync(blender, ['--version']).error?.code === 'ENOENT');
+}
+
 export function blenderWeights(id, source, rig) {
   const dir = mkdtempSync(join(tmpdir(),'portrait-'));
   try {
@@ -55,8 +63,6 @@ export function blenderWeights(id, source, rig) {
     writeFileSync(join(dir,'joints.json'), JSON.stringify(rig.bones));
     writeFileSync(join(dir,'body.json'), JSON.stringify(rig.body));
     if (['lynae','phrolova'].includes(id)) writeFileSync(join(dir,'remesh'),'');
-    const app = '/Applications/Blender.app/Contents/MacOS/Blender';
-    const blender = process.env.BLENDER || (existsSync(app) ? app : 'blender');
     console.log('Binding', id, 'using', blender);
     execFileSync(blender,['--background','--factory-startup','--python-exit-code','1',
       '--python',script,'--',dir],{stdio:'inherit'});

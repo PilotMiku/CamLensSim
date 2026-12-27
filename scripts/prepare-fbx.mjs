@@ -1,7 +1,7 @@
 // Build indexed portrait meshes offline. The browser never parses archives,
 // FBX morph targets, embedded images or duplicate expression passes.
 import { featherAtlas } from './robin-feathers.mjs';
-import { rigInputs, skinPortrait } from './portrait-skin.mjs';
+import { missingBlender, rigInputs, skeleton, skinPortrait } from './portrait-skin.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { StaticGeometryGenerator } from 'three-mesh-bvh';
@@ -40,12 +40,28 @@ function prepare(id, folder) {
     return;
   }
   const path = source + '/' + file;
-  const inputs = id === 'robin' ? [path, import.meta.filename, 'scripts/robin-feathers.mjs'] : [path, import.meta.filename, ...rigInputs];
-  if (id !== 'chisa') inputs.push(...readdirSync(base + '/textures').map(f => base + '/textures/' + f));
-  if (existsSync(output) && inputs.every(f => statSync(f).mtimeMs < statSync(output).mtimeMs)) {
+  const tools = id === 'robin' ? [import.meta.filename, 'scripts/robin-feathers.mjs'] : [import.meta.filename, ...rigInputs];
+  const sources = [path];
+  if (id !== 'chisa') sources.push(...readdirSync(base + '/textures').map(f => base + '/textures/' + f));
+  const built = existsSync(output) ? statSync(output).mtimeMs : 0;
+  const older = f => statSync(f).mtimeMs < built;
+  if (built && sources.every(older)) {
     const data = readFileSync(output);
-    const { groups, bones } = JSON.parse(data.toString('utf8', 4, data.readUInt32LE()));
-    if ((id === 'robin' ? groups.some(g => g.feathers) : bones) && groups.every(g => existsSync(out + '/' + g.map))) return;
+    const offset = data.readUInt32LE();
+    const { groups, bones, vertices } = JSON.parse(data.toString('utf8', 4, offset));
+    const complete = (id === 'robin' ? groups.some(g => g.feathers) : bones?.length)
+      && groups.every(g => existsSync(out + '/' + g.map));
+    if (complete && tools.every(older)) return;
+    // A newer import tool can invalidate every portrait on a preview-only
+    // machine. Only reuse complete, compatible rigs with unchanged assets.
+    if (complete && id !== 'robin' && missingBlender()) {
+      const indices = groups.reduce((n, g) => n + g.count, 0);
+      if (data.length === offset + vertices * 56 + indices * 4
+        && JSON.stringify(bones) === JSON.stringify(skeleton(id).bones)) {
+        console.warn('Blender unavailable, keeping prepared rig for', id);
+        return;
+      }
+    }
   }
   console.log('Preparing', id);
   mkdirSync(out, { recursive: true });

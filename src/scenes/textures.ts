@@ -214,13 +214,13 @@ export function createWoodSurface(detail = 1): SurfaceTextures {
     height: (u, v) => {
       const warp = fbm2D(u, v, 2, 5, 101, 4);
       const wobble = fbm2D(u, v, 7, 3, 133, 2);
-      const rings = Math.sin((v * 58 + warp * 5.5 + wobble * 1.6) * Math.PI * 2) * 0.5 + 0.5;
+      const rings = Math.sin((v * 51 + warp * 3.1 + wobble * .61) * Math.PI * 2) * 0.5 + 0.5;
       const pores = fbm2D(u, v, 260, 120, 131, 2);
-      return rings * 0.5 + pores * 0.5;
+      return rings*.27 + pores*.45 + fbm2D(u,v,7,115,199,3)*.28;
     },
     color: (u, v, h) => {
       const warp = fbm2D(u, v, 3, 7, 101, 3);
-      const streak = fbm2D(u, v, 120, 12, 151, 2);
+      const streak = fbm2D(u, v, 14, 171, 151, 3);
       const t = clamp01(.5 + (h-.5)*.84 + (streak-.5)*.44 + (warp-.5)*.3);
       const dark = [0.21, 0.125, 0.08];
       const mid = [0.3, 0.21, 0.14];
@@ -373,16 +373,19 @@ export function createWaterNormalTexture(size = 256): THREE.DataTexture {
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const u = x / size, v = y / size;
-      const w1 = Math.sin((u * 12.0 + v * 8.0) * Math.PI * 2.0);
-      const w2 = Math.sin((u * 22.0 - v * 16.0) * Math.PI * 2.0);
-      const w3 = Math.sin((v * 36.0 + u * 10.0) * Math.PI * 2.0);
-      const noise = fbm2D(u, v, 12, 12, 7919, 3);
-      heights[y * size + x] = w1 * 0.45 + w2 * 0.28 + w3 * 0.15 + noise * 0.12;
+      // A 17 x 19 m tile. Integer wave vectors keep the slopes continuous
+      // at its edges. Modulate the wave trains with two slower swells.
+      const phase = Math.sin(2 * Math.PI * (3*u + 5*v));
+      const w1 = Math.sin((u * 6 + v * 21) * Math.PI * 2 + phase);
+      const w2 = Math.sin((u * 15 - v * 39) * Math.PI * 2 - phase * 1.5);
+      const w3 = Math.sin((v * 61 + u * 8) * Math.PI * 2 + phase * 3);
+      const noise = fbm2D(u, v, 17, 48, 7919, 3);
+      heights[y * size + x] = (w1 * .44 + w2 * .19 + w3 * .09) * (.25 + noise) + noise * .55;
     }
   }
-  const texture = normalTexture(heights, size, 8.0);
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(16, 16);
+  // DataTexture has its origin at the bottom, unlike canvas-backed surfaces.
+  const texture = normalTexture(heights, size, .72);
+  texture.flipY = true;
+  texture.repeat.set(4, 4);
   return texture;
 }

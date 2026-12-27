@@ -5,16 +5,21 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { OUTDOOR_POSE_LIMITS } from '../domain/camera';
 import type { SceneDefinition } from './types';
-import { makeBroadleafTree, makePine, makeGrassTuft, seededRandom } from './helpers';
+import { makeBroadleafTree, makeGrassTuft, seededRandom } from './helpers';
 import { createModeling, disposeScene, surfaceMaterial } from './modeling';
 import { createSurface, fbm2D } from './textures';
-import { createLake } from './lake';
+import { createLake, LAKE } from './lake';
 import { addAlpineMassif } from './mountains';
-import { barkMaterial, foliageMaterial, meadow, blossomGeometry } from './botanical';
+import { addLanding, landingClearance, landingPoint, boatPoint } from './landing';
+import { addConifers } from './conifers';
+import { foliageMaterial, meadow, blossomGeometry } from './botanical';
 
 /** The lake is a real depression; terrain never covers the water inside its basin. */
 export function terrainHeight(x: number, z: number): number {
-  const distance = Math.hypot((x - 3) / 34, (z + 46) / 38);
+  const r = Math.hypot((x - LAKE.x) / LAKE.rx, (z - LAKE.z) / LAKE.rz);
+  // Small rocky coves within the outer rim. Keep the entire mesh edge buried.
+  const distance = r + Math.sin(Math.PI * THREE.MathUtils.smoothstep(r, .7, 1)) *
+    (.038 * Math.sin(.25*x + .11*z) + .024 * Math.cos(.58*z - .24*x) + .01 * Math.sin(1.42*x + .71*z));
   const shore = THREE.MathUtils.smoothstep(distance, 0.74, 1.0);
   const hills = Math.max(-0.25, 0.7 + 1.4 * Math.sin(x * 0.07 + 1.3) * Math.cos(z * 0.06)
     + 0.35 * Math.sin(x * 0.31 + z * 0.19) + 0.12 * Math.cos(x * 0.7 - z * 0.53));
@@ -25,72 +30,82 @@ export function terrainHeight(x: number, z: number): number {
   const nearBank = THREE.MathUtils.smoothstep(z, -26, -10)
     * (1 - THREE.MathUtils.smoothstep(Math.abs(x - 3), 9, 30));
   const farSlope = THREE.MathUtils.smoothstep(-z, 80, 147)
-    * (4 + 10 * THREE.MathUtils.smoothstep(x, -34, 49) + hills);
-  return THREE.MathUtils.lerp(-2.2, THREE.MathUtils.lerp(hills, meadow, nearBank) + farSlope, shore);
+    * (1.4 + 5.1 * THREE.MathUtils.smoothstep(x, -34, 49) + hills);
+  return THREE.MathUtils.lerp(-2.2 - 3.1 * (1 - THREE.MathUtils.smoothstep(r, .17, .81)), THREE.MathUtils.lerp(hills, meadow, nearBank) + farSlope, shore);
 }
 
 /** Locate the flooded edge of the depression, including the sloping far bank. */
 export function waterlineRadius(angle: number) {
-  const dx = 34 * Math.cos(angle), dz = 38 * Math.sin(angle);
+  const dx = LAKE.rx * Math.cos(angle), dz = LAKE.rz * Math.sin(angle);
   let low = .74, high = 1;
   for (let i = 0; i < 12; i++) {
     const mid = (low+high)/2;
-    if (terrainHeight(3+dx*mid, -46+dz*mid) < -.8) low = mid;
+    if (terrainHeight(LAKE.x+dx*mid, LAKE.z+dz*mid) < LAKE.y) low = mid;
     else high = mid;
   }
   return (low+high)/2;
 }
 
+// Match these focus shortcuts to visible surfaces, including the first
+// flower's root and its exact stem length.
+const fieldFlower = { x: -.73, z: 9.62, height: .38 };
+const birchPoint = { x: -2.852, y: 3.40981, z: 2.1635 };
+
 export const outdoorScene: SceneDefinition = {
   id: 'outdoor', name: '室外高山湖畔', subtitle: 'ALPINE LAKESIDE · CLEAR AFTERNOON 16:00',
   defaultPose: { x: 1.8, y: 4.36, z: 18, yawDeg: 1.2, pitchDeg: -1.45 },
-  cameraNear: 0.10, cameraFar: 460,
-  poseLimits: OUTDOOR_POSE_LIMITS,
-  defaultFocusPoint: { x: -2.9, y: 3.4, z: 2 },
+  cameraNear: 0.10, cameraFar: 7100,
+  poseLimits: { ...OUTDOOR_POSE_LIMITS, floorHeight: (x,z) => terrainHeight(x,z) + .18 },
+  defaultFocusPoint: birchPoint,
   landmarks: [
-    { id: 'foreground', label: '前景 · 野花', position: { x: -1.2, y: terrainHeight(-1.2, 12) + 0.4, z: 12 } },
-    { id: 'tree', label: '中景 · 桦树', position: { x: -2.9, y: 3.4, z: 2 } },
+    { id: 'foreground', label: '前景 · 野花', position: {
+      x: fieldFlower.x, y: terrainHeight(fieldFlower.x,fieldFlower.z) + fieldFlower.height, z: fieldFlower.z,
+    } },
+    { id: 'tree', label: '中景 · 桦树', position: birchPoint },
+    { id: 'boat', label: '木艇', position: boatPoint },
+    { id: 'landing', label: '栈桥', position: landingPoint },
     { id: 'lake', label: '湖面', position: { x: 3, y: -0.8, z: -46 } },
-    { id: 'mountain', label: '远山', position: { x: 34, y: 53, z: -320 } },
+    { id: 'mountain', label: '远山', position: { x: 377.13, y: 568.596, z: -3546.82 } },
   ],
   create(context) {
     const scene = new THREE.Scene();
     // Clear alpine air retains a little blue atmospheric perspective at long distances.
-    scene.fog = new THREE.FogExp2('#aacfea', 0.00158);
+    scene.fog = new THREE.FogExp2('#a8c8e4', 0.000107);
     const sky = applyAfternoonSky(scene, 'outdoor');
     const { mesh } = createModeling(scene);
     const rand = seededRandom(20240721);
 
-
     const groundSurface = createSurface({ size: 512, repeat: [128, 128], normalStrength: 3.8,
       height: (u,v) => .62*fbm2D(u,v,12,12,81) + .38*fbm2D(u,v,115,90,82,2),
-      color: (_u, _v, h) => [0.33 + h * 0.19, 0.36 + h * 0.17, 0.22 + h * 0.15],
+      color: (_u, _v, h) => [0.38 + h * 0.34, 0.39 + h * 0.31, 0.27 + h * 0.25],
     });
-    const groundMaterial = surfaceMaterial(groundSurface, '#d0cdb1');
+    const groundMaterial = surfaceMaterial(groundSurface, '#eeead5');
     groundMaterial.vertexColors = true;
     const ground = new THREE.PlaneGeometry(340, 340, 220, 220).rotateX(-Math.PI / 2);
     const gp = ground.attributes.position;
     const colors = new Float32Array(gp.count * 3);
-    const dryGrass = new THREE.Color('#e5ce99');
-    const gravelTint = new THREE.Color('#d8cbb0');
+    const dryGrass = new THREE.Color('#b7ab6b');
+    const gravelTint = new THREE.Color('#dacbb5');
     const concentrate = (v: number) => v * (.36 + .64 * (v/170) ** 2);
     const color = new THREE.Color();
     for (let i = 0; i < gp.count; i++) {
       // Redistribute the grid to the camera and near shore without extra faces.
       const x = concentrate(gp.getX(i)), z = concentrate(gp.getZ(i));
-      gp.setXYZ(i,x,terrainHeight(x,z),z);
+      const y = terrainHeight(x,z);
+      gp.setXYZ(i,x,y,z);
       ground.attributes.uv.setXY(i,x/340+.5,.5-z/340);
-      const d = Math.hypot((x - 3) / 34, (z + 46) / 38);
-      const beach = 1 - THREE.MathUtils.smoothstep(Math.abs(d - 1), 0.01, 0.15);
+      const beach = 1 - THREE.MathUtils.smoothstep(y - LAKE.y, .15, .83);
       const cover = fbm2D(x/150,z/150,16,12,416,3);
-      color.set('#738c58').lerp(dryGrass,cover).lerp(gravelTint,beach).multiplyScalar(.78+.54*cover).toArray(colors,i*3);
+      const patch = THREE.MathUtils.smoothstep(cover, .31, .73);
+      color.set('#57774a').lerp(dryGrass,patch).lerp(gravelTint,beach)
+        .multiplyScalar((.69 + .57 * patch) * (.56 + .44*THREE.MathUtils.smoothstep(y-LAKE.y,0,.19)))
+        .toArray(colors,i*3);
     }
     ground.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     ground.computeVertexNormals();
     mesh(ground, groundMaterial);
 
-    const reflection = createLake(context?.print);
-    scene.add(reflection.lake);
+    addLanding(scene,terrainHeight);
     // The far bank is interrupted by stones and reeds, rather than a rectangular plane edge.
     const rock = createSurface({ size: 512, repeat: [2, 2], normalStrength: 4.4,
       height: (u, v) => fbm2D(u, v, 18, 18, 117) * 0.6 + fbm2D(u, v, 80, 80, 118) * 0.25,
@@ -114,6 +129,7 @@ export const outdoorScene: SceneDefinition = {
     stones.castShadow = stones.receiveShadow = true;
     scene.add(stones);
     const stone = new THREE.Object3D();
+    let boulders = 0;
     for (let i = 0; i < 75; i++) {
       const angle = rand() * Math.PI * 2;
       const x = 3 + Math.cos(angle) * (31 + rand() * 5);
@@ -123,10 +139,50 @@ export const outdoorScene: SceneDefinition = {
       stone.scale.set(1.5, 0.5, 0.8 + rand()).multiplyScalar(size);
       stone.rotation.set(rand(), rand() * 6.28, rand());
       stone.updateMatrix();
-      stones.setMatrixAt(i, stone.matrix);
+      if (landingClearance(x,z) > 2.2*size) stones.setMatrixAt(boulders++,stone.matrix);
     }
 
-    // Three eroded, snow-dusted ranges recede into the alpine haze.
+    const scree=new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1,0),stoneMaterial,2380);
+    // Worn local cobbles with rounded edges and a flatter bedding plane.
+    const cobbleSource=new THREE.IcosahedronGeometry(1,1);
+    const cobble=mergeVertices(cobbleSource);
+    cobbleSource.dispose();
+    const cp=cobble.attributes.position;
+    for(let i=0;i<cp.count;i++){
+      const x=cp.getX(i),y=cp.getY(i),z=cp.getZ(i);
+      const r=1+.095*Math.sin(5*x+2*z)*Math.cos(3*y-3*z)+.06*Math.cos(7*x-y);
+      cp.setXYZ(i,x*r+.21*z,Math.max(-.55,y*r),z*r+.12*y);
+    }
+    cobble.computeVertexNormals();
+    const cobbles=new THREE.InstancedMesh(cobble,stoneMaterial,scree.count);
+    let worn=0;
+    const gravel = seededRandom(31924);
+    let pebbles = 0;
+    for (let i=0;i<scree.count;i++) {
+      const a = gravel() * Math.PI * 2;
+      const r = waterlineRadius(a) + (gravel()-.22)*.092;
+      const x = LAKE.x+LAKE.rx*r*Math.cos(a), z = LAKE.z+LAKE.rz*r*Math.sin(a);
+      stone.position.set(x,terrainHeight(x,z)-.025,z);
+      stone.rotation.set(gravel()*.6,gravel()*6.28,gravel()*.42);
+      const size = .045 + gravel()**3 * (.28 + .29*Math.sin(12*a)**4);
+      stone.scale.set(1.4,.61,1).multiplyScalar(size);
+      stone.updateMatrix();
+      color.setScalar(.42+gravel()*.86);
+      if (landingClearance(x,z) <= 1.4*size) continue;
+      if (z>-27 && Math.abs(x)<23) {
+        cobbles.setMatrixAt(worn,stone.matrix);
+        cobbles.setColorAt(worn++,color);
+      } else {
+        scree.setMatrixAt(pebbles,stone.matrix);
+        scree.setColorAt(pebbles++,color);
+      }
+    }
+    scree.count = pebbles;
+    scree.receiveShadow = scree.castShadow = true;
+    cobbles.count=worn;
+    cobbles.receiveShadow=cobbles.castShadow=true;
+    scene.add(scree,cobbles);
+
     addAlpineMassif(scene);
 
     const birch = surfaceMaterial(createSurface({
@@ -138,74 +194,14 @@ export const outdoorScene: SceneDefinition = {
         return [l,l*.95,l*.84];
       },
     }), '#fffcf6', .87);
-    const trunkMaterial = barkMaterial(112);
     const leafMaterial = foliageMaterial();
-    const pineMaterial = new THREE.MeshStandardMaterial({ color: '#7f9474', roughness: 0.94 });
     for (const [x, z, height] of [[-2.9, 2.0, 8.9], [-3.9, -5, 6.6], [-5.8, -2, 5.2], [8.1, -5, 4.1]] as const) {
       const tree = makeBroadleafTree(height, Math.floor(rand() * 1e7), birch, leafMaterial);
       tree.position.set(x, terrainHeight(x, z), z);
       tree.rotation.y = rand() * 6.28;
       scene.add(tree);
     }
-    for (let i = 0; i < 48; i++) {
-      const side = i % 2 ? 1 : -1;
-      // Cluster some of the existing pines along the opposite waterline.
-      let x = side * (28 + rand() * 58), z = -22 - rand() * 100;
-      if (i % 3 !== 0) {
-        const grove = (i % 5) * 0.48 + 0.60;
-        const angle = grove + (rand() - 0.5) * 0.32;
-        const setback = 1 + rand() * 0.10;
-        x = 3 + Math.cos(angle) * 34 * setback;
-        z = -46 - Math.sin(angle) * 38 * setback;
-      }
-      const tree = makePine(1.8 + rand() * 3.7, 10000 + i, trunkMaterial, pineMaterial);
-      tree.position.set(x, terrainHeight(x, z), z);
-      scene.add(tree);
-    }
-    // Stagger distant conifer silhouettes in groves along the rising far shore.
-    // Staggered, scalloped whorls break up the distant tree line.
-    const firGeometry = new THREE.BufferGeometry();
-    const needles: number[] = [], shades: number[] = [], faces: number[] = [];
-    const shape = seededRandom(730);
-    for(let tier=0;tier<7;tier++) {
-      const base = needles.length/3, y = .09+tier*.116, radius = .19-.022*tier;
-      needles.push(0,Math.min(1,y+.34-tier*.021),0);
-      shades.push(.95,1,.91);
-      for(let j=0;j<16;j++) {
-        const angle = j*Math.PI/8+tier*.84;
-        const r=radius*(j%2 ? .60 : .91+.22*shape());
-        needles.push(Math.cos(angle)*r,y+.045*(j%2)+.05*(shape()-.5),Math.sin(angle)*r);
-        const light = (j%2 ? .45 : .68)+.16*shape();
-        shades.push(light,light,light*.92);
-        faces.push(base,base+1+(j+1)%16,base+1+j);
-      }
-    }
-    firGeometry.setAttribute('position',new THREE.Float32BufferAttribute(needles,3));
-    firGeometry.setAttribute('color',new THREE.Float32BufferAttribute(shades,3));
-    firGeometry.setIndex(faces);
-    firGeometry.computeVertexNormals();
-    const distantPine = pineMaterial.clone();
-    distantPine.vertexColors=true;
-    distantPine.side=THREE.DoubleSide;
-    const firs = new THREE.InstancedMesh(firGeometry, distantPine, 1150);
-    const fir = new THREE.Object3D(), groveRandom = seededRandom(519);
-    const shade = new THREE.Color('#3f6760'), light = new THREE.Color('#aba36a');
-    for (let i = 0; i < firs.count; i++) {
-      const grove = Math.floor(i / 23);
-      const x = (grove%3 ? 46 : 88) * Math.sin(grove * 2.4) + (groveRandom() - 0.5) * 21;
-      const z = -96 - 36 * Math.sin(grove * 1.4) ** 2 + (groveRandom() - 0.5) * 16
-        + THREE.MathUtils.smoothstep(Math.abs(x),34,67)*62;
-      fir.position.set(x, terrainHeight(x, z) - .56, z);
-      fir.rotation.y = 6.28 * groveRandom();
-      const height = 2.4 + 4.3*groveRandom(), breadth = height*(.7+.68*groveRandom());
-      fir.scale.set(breadth,height,breadth);
-      fir.updateMatrix();
-      firs.setMatrixAt(i, fir.matrix);
-      firs.setColorAt(i, color.copy(shade).lerp(light, groveRandom() ** 2));
-    }
-    firs.name = 'distant-firs';
-    firs.receiveShadow = true;
-    scene.add(firs);
+    addConifers(scene, terrainHeight);
     const pathCenter = (z: number) => 4.0 - 1.95 * Math.sin(z * 0.17);
     scene.add(meadow(terrainHeight, 492, [-8, 10, -7, 20], 28500,
       (x, z) => Math.abs(x - pathCenter(z)) - 0.575));
@@ -229,6 +225,7 @@ export const outdoorScene: SceneDefinition = {
       side:THREE.DoubleSide,roughness:.9,
     }),7200);
     const bank = seededRandom(1086), stalk = new THREE.Object3D();
+    let rushes = 0;
     for(let patch=0;patch<90;patch++) {
       const a=bank()*Math.PI*2;
       const hue=.14+bank()*.09;
@@ -242,10 +239,13 @@ export const outdoorScene: SceneDefinition = {
         stalk.rotation.set(0,bank()*Math.PI*2,(bank()-.5)*.68,'YXZ');
         stalk.scale.set(.018+bank()*.032,h,h);
         stalk.updateMatrix();
-        reeds.setMatrixAt(patch*80+j,stalk.matrix);
-        reeds.setColorAt(patch*80+j,color.setHSL(hue,.38,.12+.23*bank()));
+        color.setHSL(hue,.38,.12+.23*bank());
+        if (landingClearance(x,z) <= .35) continue;
+        reeds.setMatrixAt(rushes,stalk.matrix);
+        reeds.setColorAt(rushes++,color);
       }
     }
+    reeds.count = rushes;
     reeds.name = 'shore-reeds';
     reeds.receiveShadow = true;
     scene.add(reeds);
@@ -256,15 +256,15 @@ export const outdoorScene: SceneDefinition = {
       new THREE.MeshStandardMaterial({ color: '#536339', roughness: 0.96 }), wildflowers.count);
     let planted = 0;
     for (let i = 0; i < wildflowers.count; i++) {
-      const x = -6 + rand() * 14, z = -6 + rand() * 16;
+      const x = i ? -6 + rand() * 14 : fieldFlower.x, z = i ? -6 + rand() * 18 : fieldFlower.z;
       const track = pathCenter(z);
       if (Math.abs(x-track)<.65) continue;
-      const height = .115+rand()*.19;
+      const height = i ? .115+rand()*.19 : fieldFlower.height;
       const base = terrainHeight(x, z);
-      const tilt = .38*Math.sin(z*2+x) + .23*(rand()-.5);
+      const tilt = i ? .38*Math.sin(z*2+x) + .23*(rand()-.5) : 0;
       transform.position.set(x-Math.sin(tilt)*height,base+Math.cos(tilt)*height,z);
       transform.rotation.set(-Math.PI / 2 + rand() * 0.7, rand() * 6.28, rand());
-      transform.scale.setScalar(.019+rand()*.029);
+      transform.scale.setScalar(.012+rand()*.021);
       transform.updateMatrix();
       wildflowers.setMatrixAt(planted, transform.matrix);
       transform.position.set(x-Math.sin(tilt)*height/2,base+Math.cos(tilt)*height/2-.006,z);
@@ -286,17 +286,43 @@ export const outdoorScene: SceneDefinition = {
     scene.add(wildflowers, stems);
 
     // Narrow worn track follows the ground instead of floating above the hills.
-    const path = new THREE.PlaneGeometry(1.15, 30, 10, 200).rotateX(-Math.PI / 2);
+    const path = new THREE.PlaneGeometry(1.15, 28, 10, 200).rotateX(-Math.PI / 2);
     const pp = path.attributes.position;
+    const trailColors=new Float32Array(pp.count*3);
+    const pathWidth=(z:number)=>.97+.126*Math.sin(z*1.7)+.049*Math.sin(6.43*z)+.024*Math.cos(11.3*z);
     for (let i = 0; i < pp.count; i++) {
-      const z = pp.getZ(i) + 5;
-      const x = pp.getX(i) * (0.86 + 0.10 * Math.sin(z * 3.1) + 0.045 * Math.cos(z * 8)) + pathCenter(z);
-      const verge = THREE.MathUtils.smoothstep(Math.abs(pp.getX(i)),.35,.575);
-      path.attributes.uv.setY(i,z*.45);
-      pp.setXYZ(i, x, terrainHeight(x, z) + .018-.044*verge, z);
+      const z = pp.getZ(i) + 6;
+      const across=pp.getX(i);
+      const x = across * pathWidth(z) + pathCenter(z);
+      const verge = THREE.MathUtils.smoothstep(Math.abs(across),.29,.575);
+      const wear=fbm2D(x*.1,z*.1,25,31,120);
+      path.attributes.uv.setXY(i,across*.49,z*.45);
+      pp.setXYZ(i,x,terrainHeight(x,z)+.014+.009*wear-.032*verge,z);
+      color.set('#ffe0b6').lerp(gravelTint,verge).multiplyScalar((.5+.91*wear)*(1-.42*verge)).toArray(trailColors,i*3);
     }
+    path.setAttribute('color',new THREE.BufferAttribute(trailColors,3));
     path.computeVertexNormals();
-    mesh(path, new THREE.MeshStandardMaterial({ ...rock, color: '#ffe2bd', roughness: 1 }));
+    mesh(path, new THREE.MeshStandardMaterial({ ...rock, vertexColors:true, roughness: 1 }));
+    // Gravel is pushed towards the two verges, leaving a worn centre.
+    const grit=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,0),stoneMaterial,1200);
+    let scattered=0;
+    for(let i=0;i<grit.count;i++){
+      const z=gravel()*25-7.5;
+      const across=(gravel()<.5?-1:1)*(.62-.58*gravel()**2);
+      const x=pathCenter(z)+across*pathWidth(z);
+      if(landingClearance(x,z)<.12) continue;
+      const size=.009+gravel()**3*(.008+.06*Math.abs(across));
+      const verge=THREE.MathUtils.smoothstep(Math.abs(across),.29,.575);
+      stone.position.set(x,terrainHeight(x,z)+.017*(1-verge)-.12*size,z);
+      stone.scale.set(1.22,.45,.74).multiplyScalar(size);
+      stone.rotation.set(.32*gravel(),6.28*gravel(),.34*gravel());
+      stone.updateMatrix();
+      grit.setMatrixAt(scattered,stone.matrix);
+      grit.setColorAt(scattered++,color.setScalar(.57+gravel()*.86));
+    }
+    grit.count=scattered;
+    grit.receiveShadow=grit.castShadow=true;
+    scene.add(grit);
     // Small foreground stones soften transitions between meadow and trail.
     for (let i = 0; i < 16; i++) {
       const z = -5+rand()*14;
@@ -305,8 +331,9 @@ export const outdoorScene: SceneDefinition = {
       stone.rotation.set(0, i * 2.4, 0);
       stone.scale.set(1.3, 0.65, 1).multiplyScalar(0.22 + rand() * 0.52);
       stone.updateMatrix();
-      stones.setMatrixAt(75 + i, stone.matrix);
+      stones.setMatrixAt(boulders++,stone.matrix);
     }
+    stones.count = boulders;
     scene.add(new THREE.HemisphereLight('#cee6ff', '#80764e', 0.7));
     const sun = new THREE.DirectionalLight('#fff0d2', 4.2);
     sun.name = 'alpine-sunlight';
@@ -320,10 +347,12 @@ export const outdoorScene: SceneDefinition = {
     sun.shadow.bias = -0.0002;
     sun.shadow.radius = 1.2;
     scene.add(sun, sun.target);
+    const reflection = createLake(terrainHeight, sun, rock.map, context?.print);
+    scene.add(reflection.lake);
     const solarModel = addVisibleSun(scene, sun, 360);
     // Stand on the left verge of the existing lakeside track, aimed down over it.
     const beam = addStreetLamp(scene, [8.2, terrainHeight(8.2, 13.5), 13.5], 4.2, [-0.6, 0, 0.2],
       [6.4, terrainHeight(6.4, 10.6) + 0.04, 10.6], 165, 18);
-    return { scene, sky, sunlight: { sun, model: solarModel, beam, density: 0.004, distance: 100, groundHeight: 0, heightFalloff: 0.1 }, setQuality: reflection.setQuality, dispose() { disposeScene(scene); reflection.target.dispose(); sky.dispose(); } };
+    return { scene, sky, sunlight: { sun, model: solarModel, beam, density: 0.00145, distance: 100, groundHeight: 0, heightFalloff: 0.1 }, setQuality: reflection.setQuality, dispose() { disposeScene(scene); reflection.target.dispose(); sky.dispose(); } };
   },
 };

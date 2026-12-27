@@ -1,3 +1,4 @@
+import { depthGLSL } from './depthGLSL';
 import * as THREE from 'three';
 import type { SunlightVolume } from '../scenes/types';
 
@@ -25,6 +26,7 @@ export function createSunlightMaterial(volume: SunlightVolume) {
       void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
     `,
     fragmentShader: /* glsl */ `
+      ${depthGLSL}
       #include <packing>
       varying vec2 vUv;
       uniform sampler2D tDepth, tShadow;
@@ -112,7 +114,7 @@ export function createSunlightMaterial(volume: SunlightVolume) {
           viewRay = vec3(mm / max(r, 0.00001) * sin(theta), -cos(theta));
         }
         float d = texture2D(tDepth, vUv).r;
-        float viewDepth = nearPlane * farPlane / (farPlane - d * (farPlane - nearPlane));
+        float viewDepth = depthMetres(d, nearPlane, farPlane);
         // Fisheye scene depth is radial, including directions behind the camera.
         float distanceToSurface = fisheye ? viewDepth : viewDepth / max(-viewRay.z, 0.001);
         float distanceM = min(maxDistance, distanceToSurface);

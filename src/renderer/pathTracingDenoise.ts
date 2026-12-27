@@ -1,3 +1,4 @@
+import { depthGLSL } from './depthGLSL';
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 
@@ -27,9 +28,10 @@ export class PathTracingDenoiser {
       uniform sampler2D tInput, tDepth, tGuide;
       uniform vec2 texel, planes;
       uniform float stepSize, colorSigma, detail, passStrength, focusM;
+      ${depthGLSL}
       float depthAt(vec2 uv) {
         float d = texture2D(tDepth, uv).r;
-        return planes.x * planes.y / (planes.y - d * (planes.y - planes.x));
+        return depthMetres(d, planes.x, planes.y);
       }
       float denoiseLuminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
       vec3 guideAt(vec2 uv) {

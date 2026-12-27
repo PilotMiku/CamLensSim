@@ -76,6 +76,7 @@ export function addContactShadow(
 /** Branching broadleaf canopy made of individual cupped, instanced leaves. */
 export function makeBroadleafTree(
   height: number, seed: number, trunkMaterial: THREE.Material, leafMaterial: THREE.Material,
+  distant = false,
 ): THREE.Group {
   const group = new THREE.Group();
   const rand = seededRandom(seed);
@@ -95,84 +96,81 @@ export function makeBroadleafTree(
     geometry.computeVertexNormals();
     return geometry;
   };
-  const tips: THREE.Vector3[] = [];
-  const trunkPoints = [new THREE.Vector3(), new THREE.Vector3(height * 0.025, height * 0.32, 0),
-    new THREE.Vector3(-height * 0.02, height * 0.63, height * 0.025), new THREE.Vector3(0, height * 0.87, 0)];
-  const trunk = new THREE.CatmullRomCurve3(trunkPoints);
-  wood.push(tapered(trunk, 36, height * 0.023, height * 0.002, 16));
-  for (let i = 0; i < 15; i++) {
-    const t = i / 15;
-    const angle = i * 2.39996 + rand() * 0.5;
-    const reach = height * (0.3 - t * 0.12) * (0.85 + rand() * 0.3);
-    const root = trunk.getPointAt((.28+t*.43)/.87);
-    const elbow = root.clone().add(new THREE.Vector3(Math.cos(angle) * reach * 0.6, height * 0.13, Math.sin(angle) * reach * 0.6));
-    const tip = root.clone().add(new THREE.Vector3(Math.cos(angle) * reach, height * (0.20 + rand() * 0.08), Math.sin(angle) * reach));
-    wood.push(tapered(new THREE.CatmullRomCurve3([root, elbow, tip]), 14, height * (0.009 - t * 0.004), height * 0.001, 7));
-    for (let j = 0; j < 3; j++) {
-      const shoot = tip.clone().add(new THREE.Vector3((rand() - 0.5) * height * 0.18, height * (rand() * 0.1), (rand() - 0.5) * height * 0.18));
-      wood.push(new THREE.TubeGeometry(new THREE.LineCurve3(elbow.clone().lerp(tip, 0.65), shoot), 2, height * 0.0025, 4));
-      tips.push(shoot);
+  const trunk = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0,-height*.025,0), new THREE.Vector3(height*.016,height*.27,0),
+    new THREE.Vector3(-height*.012,height*.6,height*.024), new THREE.Vector3(0,height*.92,0),
+  ]);
+  const bole = tapered(trunk,distant ? 14 : 48,height*.019,height*.001,distant ? 8 : 18);
+  const bp = bole.attributes.position;
+  for (let i=0;i<bp.count;i++) {
+    const flare = Math.exp(-Math.max(0,bp.getY(i))*23/height);
+    const radius = 1 + flare*(.45+.16*Math.cos(10*Math.PI*bole.attributes.uv.getX(i)));
+    bp.setXYZ(i,bp.getX(i)*radius,bp.getY(i),bp.getZ(i)*radius);
+  }
+  bole.computeVertexNormals();
+  wood.push(bole);
+
+  // Sub-pixel twigs can use fewer segments on the far side of the garden.
+  const limbs = distant ? 12 : 18, forks = distant ? 4 : 5;
+  const sprays = distant ? 5 : 8, perSpray = distant ? 6 : 9;
+  const twigs = new THREE.InstancedMesh(new THREE.CylinderGeometry(.00065,.0031,1,4,1,true),
+    trunkMaterial,limbs*forks*sprays);
+  const leaves = new THREE.InstancedMesh(leafGeometry(distant ? 2 : 3),leafMaterial,twigs.count*perSpray);
+  const transform = new THREE.Object3D(), color = new THREE.Color();
+  const up = new THREE.Vector3(0,1,0), axis = new THREE.Vector3(), start = new THREE.Vector3();
+  let twig = 0, slot = 0;
+  for (let i = 0; i < limbs; i++) {
+    const t = i / limbs, angle = i * 2.39996 + rand() * .9;
+    const reach = height * (.32 - t*t*.23) * (.72 + rand() * .38);
+    const root = trunk.getPointAt(.28+t*.67);
+    const end = root.clone().add(new THREE.Vector3(Math.cos(angle)*reach, height*(.09+.13*rand()),Math.sin(angle)*reach));
+    const elbow = root.clone().lerp(end,.47);
+    elbow.y += height*(rand()*.12-.018);
+    elbow.x += height*(rand()-.5)*.067;
+    const limb = new THREE.CatmullRomCurve3([root,elbow,end]);
+    wood.push(tapered(limb,distant ? 5 : 12,height*(.0072-t*.005),.0035,distant ? 5 : 8));
+    for (let j = 0; j < forks; j++) {
+      const base = limb.getPointAt(.34+.64*j/(forks-1));
+      const a = angle + (j%2 ? 1 : -1)*(.47+rand());
+      const length = height*(.075+.065*rand());
+      const tip = base.clone().add(new THREE.Vector3(Math.cos(a)*length,length*(.24+rand()),Math.sin(a)*length));
+      const middle = base.clone().lerp(tip,.55);
+      middle.y += .026*height;
+      const shoot = new THREE.CatmullRomCurve3([base,middle,tip]);
+      wood.push(tapered(shoot,distant ? 3 : 6,.008,.0018,distant ? 4 : 5));
+      const hue = .197 + rand()*.073;
+      for (let k=0;k<sprays;k++) {
+        shoot.getPointAt(.18 + .82*k/(sprays-1),start);
+        const azimuth = a + k*2.4 + rand()*.48;
+        axis.set(Math.cos(azimuth),rand()*1.4-.52,Math.sin(azimuth)).setLength(.22+rand()*.18);
+        transform.position.copy(start).addScaledVector(axis,.5);
+        transform.scale.set(1,axis.length(),1);
+        transform.quaternion.setFromUnitVectors(up,axis.clone().normalize());
+        transform.updateMatrix();
+        twigs.setMatrixAt(twig++,transform.matrix);
+        for (let l=0;l<perSpray;l++) {
+          const f = .14 + .86*l/(perSpray-1);
+          transform.position.copy(start).addScaledVector(axis,f);
+          transform.rotation.set(.13+rand()*.81,azimuth+.54*rand(),(l%2 ? -1 : 1)*(.85+rand()*1.2),'YXZ');
+          const size = distant ? .097+rand()*.067 : .061+rand()*.061;
+          transform.scale.set(1.22*size,size,size);
+          transform.updateMatrix();
+          leaves.setMatrixAt(slot,transform.matrix);
+          leaves.setColorAt(slot++,color.setHSL(hue+rand()*.021,.26+.2*rand(),.22+.2*f+.17*rand()));
+        }
+      }
     }
   }
-  const branches = mergeGeometries(wood, false);
-  wood.forEach((geometry) => geometry.dispose());
-  if (branches) {
-    const mesh = new THREE.Mesh(branches, trunkMaterial);
-    mesh.castShadow = mesh.receiveShadow = true;
-    group.add(mesh);
+  const branches = mergeGeometries(wood,false)!;
+  wood.forEach(geometry=>geometry.dispose());
+  const mesh = new THREE.Mesh(branches,trunkMaterial);
+  mesh.name = 'broadleaf-trunk';
+  leaves.name = 'broadleaf-leaves';
+  twigs.name = 'broadleaf-twigs';
+  for (const part of [mesh,twigs,leaves]) {
+    part.castShadow = part.receiveShadow = true;
+    group.add(part);
   }
-  const foliage = leafMaterial.clone();
-  foliage.side = THREE.DoubleSide;
-  const leaves = new THREE.InstancedMesh(leafGeometry(), foliage, 3000);
-  const transform = new THREE.Object3D();
-  const color = new THREE.Color();
-  for (let i = 0; i < leaves.count; i++) {
-    const tip = tips[i % tips.length];
-    const angle = rand() * Math.PI * 2;
-    const radius = Math.sqrt(rand()) * height * 0.115;
-    transform.position.copy(tip).add(new THREE.Vector3(Math.cos(angle) * radius, (rand() - 0.5) * height * 0.16, Math.sin(angle) * radius));
-    transform.rotation.set(rand() * 2.7, rand() * Math.PI * 2, rand() * Math.PI * 2);
-    transform.scale.setScalar(0.14 + rand() * 0.12);
-    transform.updateMatrix();
-    leaves.setMatrixAt(i, transform.matrix);
-    color.setHSL(0.21 + rand() * 0.065, 0.25 + rand() * 0.17, 0.26 + rand() * 0.23);
-    leaves.setColorAt(i, color);
-  }
-  leaves.castShadow = leaves.receiveShadow = true;
-  group.add(leaves);
-  return group;
-}
-
-/** Conifer with irregular horizontal boughs and dense sprays of needles. */
-export function makePine(
-  height: number, seed: number, trunkMaterial: THREE.Material, leafMaterial: THREE.Material,
-): THREE.Group {
-  const group = new THREE.Group();
-  const rand = seededRandom(seed);
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(height * 0.006, height * 0.025, height, 10), trunkMaterial);
-  trunk.position.y = height * 0.5;
-  trunk.castShadow = true;
-  group.add(trunk);
-  const needle = new THREE.ConeGeometry(1, 1, 5);
-  needle.translate(0, 0.5, 0);
-  const sprays = new THREE.InstancedMesh(needle, leafMaterial, 850);
-  const object = new THREE.Object3D();
-  const color = new THREE.Color();
-  for (let i = 0; i < sprays.count; i++) {
-    const tier = Math.floor(rand() * 12);
-    const t = tier / 12;
-    const angle = (i % 7) / 7 * Math.PI * 2 + tier * 0.9;
-    const radial = height * (0.28 * (1 - t)) * Math.pow(rand(), 0.5);
-    object.position.set(Math.cos(angle) * radial, height * (0.23 + t * 0.72) - radial * 0.1, Math.sin(angle) * radial);
-    object.rotation.set((rand() - 0.5) * 0.9, rand() * Math.PI * 2, (rand() - 0.5) * 1.2);
-    object.scale.set(height * (0.018 + rand() * 0.016), height * (0.06 + rand() * 0.09), height * 0.025);
-    object.updateMatrix();
-    sprays.setMatrixAt(i, object.matrix);
-    color.setHSL(0.32 + rand() * 0.05, 0.2 + rand() * 0.2, 0.2 + rand() * 0.2);
-    sprays.setColorAt(i, color);
-  }
-  sprays.castShadow = sprays.receiveShadow = true;
-  group.add(sprays);
   return group;
 }
 

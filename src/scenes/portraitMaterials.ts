@@ -107,6 +107,51 @@ function strandRoughness(atlas: T.Texture) {
   return {roughness:map,direction};
 }
 
+// Use a centred coverage ramp, including when a whole lock projects to
+// less than a texel. The normal Three alpha-to-coverage ramp starts at the
+// cutout threshold, which biases thin, high-gradient strands towards zero.
+const strandCoverage = /* glsl */ `
+  #ifdef USE_ALPHATEST
+    float ramp = min(alphaTest, max(.78 * alphaTest, .57 * fwidth(diffuseColor.a)));
+    diffuseColor.a = smoothstep(alphaTest - ramp, alphaTest + ramp, diffuseColor.a);
+    if (diffuseColor.a < .075) discard;
+  #endif
+`;
+
+function strandEdges(material: T.MeshPhysicalMaterial) {
+  // Opaque surfaces are drawn first. The HDR alpha channel retains the
+  // uncovered fraction for the lens pass. Keep depth writes so a rear
+  // lock cannot shine through the nearer one. Shadows keep the atlas test.
+  material.transparent = true;
+  material.forceSinglePass = true;
+  material.blending = T.CustomBlending;
+  material.blendSrcAlpha = T.ZeroFactor;
+  material.onBeforeCompile = shader => {
+    // Grazing anisotropic lobes on almost edge-on cards can be orders of
+    // magnitude brighter than the lock. Roll off only the specular excess
+    // before it can enter the HDR highlight scatter pass.
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <alphatest_fragment>',strandCoverage)
+      .replace('#include <opaque_fragment>', `
+        float peak = max(outgoingLight.r,max(outgoingLight.g,outgoingLight.b));
+        float knee = .135 + 1.7 * max(diffuseColor.r,max(diffuseColor.g,diffuseColor.b));
+        if (peak > knee) outgoingLight *= knee * (2.0 - knee/peak) / peak;
+        #include <opaque_fragment>
+      `);
+  };
+  material.onBeforeRender = renderer => {
+    const msaa = (renderer.getRenderTarget()?.samples ?? 0) > 0;
+    // MSAA already performs one coverage test per sample. Multiplying
+    // by opacity as well would square coverage on the resolved frame.
+    material.blendSrc = msaa ? T.OneFactor : T.SrcAlphaFactor;
+    material.blendDst = material.blendDstAlpha = msaa ? T.ZeroFactor : T.OneMinusSrcAlphaFactor;
+    if (material.alphaToCoverage !== msaa) {
+      material.alphaToCoverage = msaa;
+      material.needsUpdate = true;
+    }
+  };
+}
+
 // Share maps within an actor. disposeScene owns them for that actor's lifetime.
 export function portraitMaterials() {
   const strands = new Map<T.Texture, ReturnType<typeof strandRoughness>>();
@@ -134,13 +179,7 @@ export function portraitMaterials() {
     if (kind === 'hair' && map) {
       // WebGLTextures clamps the requested filtering to the hardware limit.
       map.anisotropy = 8;
-      material.onBeforeRender = renderer => {
-        const coverage = (renderer.getRenderTarget()?.samples ?? 0) > 0;
-        if (material.alphaToCoverage !== coverage) {
-          material.alphaToCoverage = coverage;
-          material.needsUpdate = true;
-        }
-      };
+      strandEdges(material);
     }
     material.name = kind;
     material.userData.surface = kind;

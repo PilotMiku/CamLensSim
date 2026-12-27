@@ -7,20 +7,22 @@ import type { SceneDefinition } from './types';
 import { makeBroadleafTree, seededRandom } from './helpers';
 import { createModeling, disposeScene, type Point } from './modeling';
 import { woodland } from './woodland';
+import { ROBIN_EYE } from './robinScale';
 import { createRobin } from './robin';
+import { perchShoots, robinPerch } from './robinPerch';
 import { barkMaterial, branchGeometry, foliageMaterial, leafSpray, mossTuft, meadow } from './botanical';
 
 export const animalScene: SceneDefinition = {
   id: 'animal', name: '林间知更鸟', subtitle: 'WOODLAND ROBIN · CLEAR AFTERNOON 16:00',
-  defaultPose: { x: 0, y: 2.13, z: 1.76, yawDeg: 0, pitchDeg: -2.4 },
+  defaultPose: { x: .01, y: 2.129, z: .994, yawDeg: 0, pitchDeg: -2.42 },
   cameraNear: 0.04, cameraFar: 35,
   poseLimits: { ...DEFAULT_POSE_LIMITS, minZ: -1.5, maxZ: 18 },
-  defaultFocusPoint: { x: 0.0262, y: 2.1226, z: 0.0331 },
+  defaultFocusPoint: ROBIN_EYE,
   landmarks: [
-    { id: 'eye', label: '近侧眼睛', position: { x: 0.0262, y: 2.1226, z: 0.0331 } },
-    { id: 'body', label: '胸部羽毛', position: { x: 0.018, y: 2.05, z: 0.055 } },
-    { id: 'tail', label: '尾羽', position: { x: -0.073, y: 2.036, z: -0.070 } },
-    { id: 'bokeh', label: '林间光隙', position: { x: -0.9, y: 2.4, z: -4.2 } },
+    { id: 'eye', label: '近侧眼睛', position: ROBIN_EYE },
+    { id: 'body', label: '胸部羽毛', position: { x: .02198, y: 2.09008, z: .03394 } },
+    { id: 'tail', label: '尾羽', position: { x: -.046, y: 2.062, z: -.024 } },
+    { id: 'bokeh', label: '林间光隙', position: { x: -.62407, y: 2.31783, z: -2.62505 } },
   ],
   create({ robin }) {
     const scene = new THREE.Scene();
@@ -34,69 +36,11 @@ export const animalScene: SceneDefinition = {
     const branchMaterial = barkMaterial(71);
     const green = foliageMaterial();
 
-    // A tapered, knotty perch and offshoots, with a cut cross-section at one end.
-    const branchCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-1.5, 1.77, -0.12), new THREE.Vector3(-0.5, 1.819, -0.05),
-      new THREE.Vector3(0.3, 1.905, 0.03), new THREE.Vector3(1.2, 2.03, -0.08),
-    ]);
-    // The crown of the perch meets the toe pads at world Y ≈ 1.988 m.
-    const perchLift = 0.102;
-    const perchRadius = (t: number) => (robin ? 0.029 : 0.022) * (1.25 - t * 0.55);
-    const barkRadius = (t: number, angle: number) => perchRadius(t) *
-      (1 + .052 * Math.cos(angle * 7 + t * 35) + .033 * Math.sin(t * 215 + angle * 3)
-        + .019 * Math.sin(angle * 13 + t * 63));
-    const branch = new THREE.TubeGeometry(branchCurve, 256, .037, 52, false);
-    const bp = branch.attributes.position, center = new THREE.Vector3();
-    for (let i = 0; i < bp.count; i++) {
-      const t = branch.attributes.uv.getX(i);
-      if (i % (branch.parameters.radialSegments + 1) === 0) branchCurve.getPointAt(t, center);
-      const angle = branch.attributes.uv.getY(i) * Math.PI * 2;
-      const taper = barkRadius(t, angle) / branch.parameters.radius;
-      // Align the long bark grooves to the branch and avoid stretched grain.
-      branch.attributes.uv.setXY(i, angle / (2 * Math.PI), t * 9);
-      bp.setXYZ(i, center.x + (bp.getX(i) - center.x) * taper,
-        center.y + (bp.getY(i) - center.y) * taper, center.z + (bp.getZ(i) - center.z) * taper);
-    }
-    branch.computeVertexNormals();
-    mesh(branch, branchMaterial, [0, perchLift, 0]);
-    const transform = new THREE.Object3D();
-    for (const side of [-1, 1]) {
-      const base = branchCurve.getPointAt(side < 0 ? 0.425 : 0.67);
-      base.y += perchLift;
-      const shoot: [number, number, number][] = [base.toArray(),
-        [side * 0.40, base.y + 0.090, -0.015], [side * 0.54, base.y + 0.135, -0.05]];
-      tube(branchMaterial, shoot, 0.0035);
-      scene.add(leafSpray(shoot, 700 + side, green, 21, 0.082));
-    }
-    // Small lichen rosettes break up the smooth branch silhouette.
-    const lichen = new THREE.MeshStandardMaterial({ color: '#a0a272', roughness: 1 });
-    const rosette = new THREE.SphereGeometry(1, 24, 10);
-    const cells = rosette.attributes.position;
-    for (let i = 0; i < cells.count; i++) {
-      const x = cells.getX(i), z = cells.getZ(i), y = cells.getY(i);
-      const rim = 1 + .14 * Math.cos(7 * Math.atan2(z,x)) * (1-y*y);
-      cells.setXYZ(i, x*rim, y*(1-.55*y*y), z*rim);
-    }
-    rosette.computeVertexNormals();
-    const patches = new THREE.InstancedMesh(rosette, lichen, 26);
-    patches.receiveShadow = patches.castShadow = true;
-    for (let i = 0; i < patches.count; i++) {
-      const t = rand();
-      branchCurve.getPointAt(t, transform.position);
-      const frame = Math.round(t * branch.parameters.tubularSegments);
-      const theta = Math.atan2(branch.binormals[frame].y, -branch.normals[frame].y);
-      transform.position.y += perchLift + barkRadius(t, theta);
-      transform.rotation.set(0, t * 17, .13);
-      transform.scale.set(.004 + rand() * .006, .002, .006);
-      transform.updateMatrix();
-      patches.setMatrixAt(i, transform.matrix);
-    }
-    scene.add(patches);
-    transform.rotation.set(0,0,0);
+    const bird = robin ?? createRobin();
+    const { curve, lift: perchLift, sample } = robinPerch(scene,bird,branchMaterial,rand);
+    perchShoots(scene,curve,branchMaterial,green);
+    scene.add(bird);
 
-    scene.add(robin ?? createRobin());
-
-    const tint = new THREE.Color();
     const floor = woodland(scene,false,branchMaterial,green);
     scene.add(meadow(floor.height,147,[-6,6,-10,3],8500,floor.edge));
     for (const x of [-0.88, 0.96]) {
@@ -130,25 +74,23 @@ export const animalScene: SceneDefinition = {
     }
     spray([[-1.5, 1.5, 1.15], [-1.05, 1.8, 1.1], [-0.75, 1.9, 1.0]], 6821, 48, 0.20);
     spray([[0.9, 2.7, 0.6], [1.4, 2.8, 0.4], [1.9, 2.9, 0.1]], 6822, 65, 0.16);
-    // Crusted lichen and moss tuft geometry sit on the actual perch surface.
+    const tint = new THREE.Color(), transform = new THREE.Object3D();
+    const up = new THREE.Vector3(0,1,0), normal = new THREE.Vector3();
+    const feet = bird.userData.feet as THREE.Vector3[];
     const moss = new THREE.InstancedMesh(mossTuft(), new THREE.MeshStandardMaterial({
       color: '#b3bf61', roughness: 1, side: THREE.DoubleSide, vertexColors: true,
     }), 1400);
     moss.userData.previewDensity = .65;
-    const up = new THREE.Vector3(0, 1, 0), radial = new THREE.Vector3();
     for (let i = 0; i < moss.count; i++) {
-      const t = 0.27 + 0.57 * rand(), p = branchCurve.getPointAt(t), angle = rand() * Math.PI;
+      const t = .394 + .325*rand(), angle = rand()*Math.PI;
       const patch = (1 + Math.sin(177*t + 2*angle) * Math.cos(angle*3 + 45*t)) * .5;
-      const frame = Math.round(t * branch.parameters.tubularSegments);
-      const n = branch.normals[frame], b = branch.binormals[frame];
-      const theta = Math.atan2(b.y, -n.y) + angle - Math.PI / 2;
-      radial.copy(n).multiplyScalar(-Math.cos(theta)).addScaledVector(b, Math.sin(theta));
-      transform.position.copy(p).addScaledVector(radial, barkRadius(t, theta) - .00015);
-      transform.position.y += perchLift;
-      transform.quaternion.setFromUnitVectors(up, radial);
-      transform.rotateY(rand() * Math.PI);
+      sample(t,angle-Math.PI/2,transform.position,normal);
+      transform.quaternion.setFromUnitVectors(up,normal);
+      transform.rotateY(t*952+rand()*Math.PI);
       transform.scale.set(.001 + rand() * .005, .0007 + rand() ** 2 * .0025, .0008 + rand() * .002);
-      transform.scale.multiplyScalar(.55 + .95 * patch);
+      const gap = Math.min(transform.position.distanceTo(feet[0]),transform.position.distanceTo(feet[1]));
+      const clearFeet = THREE.MathUtils.smoothstep(gap,.014,.033);
+      transform.scale.multiplyScalar((.44 + 1.62*patch)*(.055+.945*clearFeet));
       transform.updateMatrix();
       moss.setMatrixAt(i, transform.matrix);
       moss.setColorAt(i, tint.setScalar(0.19 + 0.64 * rand() * (0.65 + 0.35 * Math.sin(t * 147))));

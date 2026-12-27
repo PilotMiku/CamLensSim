@@ -6,7 +6,7 @@ export type Point = [number, number, number];
 
 /** Small modelling vocabulary shared by the photographic sets. Units are metres. */
 export function createModeling(parent: THREE.Object3D) {
-  const mesh = (geometry: THREE.BufferGeometry, material: THREE.Material, position: Point = [0, 0, 0]) => {
+  const mesh = <G extends THREE.BufferGeometry>(geometry: G, material: THREE.Material, position: Point = [0, 0, 0]) => {
     const object = new THREE.Mesh(geometry, material);
     object.position.set(...position);
     object.castShadow = true;
@@ -30,13 +30,25 @@ export function createModeling(parent: THREE.Object3D) {
  * the midpoint alone can sit on the chord at a change of curvature. */
 export function ceramicGeometry(profile: Array<[number, number]>, segments = 128, tolerance = .00012) {
   const curve = new THREE.CatmullRomCurve3(profile.map(([r, y]) => new THREE.Vector3(r, y, 0)));
-  const points = [curve.getPoint(0)], times = [0], lengths = [0];
+  // A flat foot is a support plane. Apply the same constraint to the
+  // chord test and to the final vertices so flat spans need no extra rows.
+  const spans = profile.length - 1;
+  const flat = profile.map(([, y], i) => profile[i + 1]?.[1] === y);
+  const minY = Math.min(...profile.map(([, y]) => y));
+  function pointAt(t: number, target?: THREE.Vector3) {
+    const p = curve.getPoint(t, target);
+    p.x = Math.max(0, p.x);
+    const i = Math.floor(t * spans);
+    p.y = flat[i] ? profile[i][1] : Math.max(minY, p.y);
+    return p;
+  }
+  const points = [pointAt(0)], times = [0], lengths = [0];
   const chord = new THREE.Line3(), sample = new THREE.Vector3(), nearest = new THREE.Vector3();
   function refine(start: number, end: number, depth: number) {
-    const a = points[points.length - 1], b = curve.getPoint(end);
+    const a = points[points.length - 1], b = pointAt(end);
     chord.set(a, b);
     for (const f of [.25, .5, .75]) {
-      curve.getPoint(start + f * (end - start), sample);
+      pointAt(start + f * (end - start), sample);
       chord.closestPointToPoint(sample, true, nearest);
       if (depth < 8 && nearest.distanceToSquared(sample) > tolerance * tolerance) {
         const mid = (start + end) / 2;
@@ -45,19 +57,23 @@ export function ceramicGeometry(profile: Array<[number, number]>, segments = 128
         return;
       }
     }
-    b.x = Math.max(0, b.x);
     points.push(b);
     lengths.push(lengths[lengths.length - 1] + a.distanceTo(b));
     times.push(end);
   }
-  const spans = profile.length - 1;
   for (let i = 0; i < spans; i++) refine(i / spans, (i + 1) / spans, 0);
 
   const geometry = new THREE.LatheGeometry(points.map(p => new THREE.Vector2(p.x, p.y)), segments);
   const { uv, normal } = geometry.attributes;
   // The glaze maps wrap twice horizontally. Match that scale along the wall.
   const rows = points.length, tileHeight = Math.PI * Math.max(...points.map(p => p.x));
-  const tangents = times.map(t => curve.getTangent(t));
+  const tangents = times.map((t, i) => {
+    const tangent = curve.getTangent(t);
+    const index = t * spans;
+    if ((points[i].y === minY || flat[Math.floor(index)] || flat[Math.ceil(index) - 1])
+      && Math.abs(tangent.x) > 1e-6) tangent.set(Math.sign(tangent.x), 0, 0);
+    return tangent;
+  });
   const indices: number[] = [];
   for (let i = 0; i <= segments; i++) {
     const phi = i * 2 * Math.PI / segments;

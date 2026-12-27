@@ -1,6 +1,6 @@
 import { TraceConvergence } from './traceConvergence';
 import { prepareTraceNodes } from './traceNodes';
-import { traceBatch } from './previewBudget';
+import { traceBatch, traceTileGrid } from './previewBudget';
 import { traceBvhBuilder } from './traceBvh';
 import * as THREE from 'three';
 import { WebGLPathTracer, PhysicalCamera } from 'three-gpu-pathtracer';
@@ -135,7 +135,8 @@ export class PathTracingPreview {
       this.tracer.renderToCanvas = false;
       configurePhysicalCamera(this.camera, source, { focalMm: 50, aperture: 1.8, focusM: 2.4, blades: 9 }, false, 24);
       if (signal) {
-        this.tracer.setBVHWorker(traceBvhBuilder(signal, !!source.userData.printOrigin));
+        const usage = source.userData.printOrigin ? 'print' : world.enclosed ? 'interior' : 'preview';
+        this.tracer.setBVHWorker(traceBvhBuilder(signal, usage));
         this.ready = this.tracer.setSceneAsync(this.physicalWorld.scene, this.camera, { onProgress }).then(() => {
           if (!signal.aborted && finishNodes?.() === false) {
             this.convergence?.dispose();
@@ -164,9 +165,8 @@ export class PathTracingPreview {
     // Spend a single frame on small previews, but bound work per draw on
     // high-DPI screens. Tile size never changes within an accumulation.
     const canvas = this.renderer.domElement;
-    const pixels = canvas ? canvas.width * canvas.height : 0;
-    const side = Math.max(1, Math.ceil(Math.sqrt(pixels / 48_000)));
-    this.tracer.tiles.set(side, side);
+    const { columns, rows } = traceTileGrid(canvas?.width ?? 0, canvas?.height ?? 0);
+    this.tracer.tiles.set(columns, rows);
     this.tracer.updateCamera();
     this.tracer.reset();
     this.convergence?.reset();

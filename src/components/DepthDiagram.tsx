@@ -29,7 +29,12 @@ export function DepthDiagram({ optics, sceneId, shoulder, focusEyes }: {
     subjectDistance(pose) + 2.5,
     ...entries.map((entry) => (entry.distance ? entry.distance * 1.12 : 0)),
   );
-  const position = (m: number) => Math.min(100, Math.max(0, (m / max) * 100));
+  // A kilometre-scale peak would compress every nearby subject into a
+  // single pixel on a linear scale. Ticks invert the same transform.
+  const logarithmic = max > 150;
+  const position = (m: number) => Math.min(100, Math.max(0,
+    100 * (logarithmic ? Math.log1p(m) / Math.log1p(max) : m / max)));
+  const distanceAt = (t: number) => logarithmic ? Math.expm1(t * Math.log1p(max)) : max * t;
   const inRange = (distance: number | null) =>
     distance !== null && distance >= optics.nearM && distance <= optics.farM;
   return (
@@ -39,7 +44,7 @@ export function DepthDiagram({ optics, sceneId, shoulder, focusEyes }: {
           <Icon name="focus" size={16} />
           <h2>清晰，发生在哪里</h2>
         </div>
-        <span>{fisheye ? '径向距离 · m' : optics.tilted ? '仅光轴截面 · m' : '沿光轴距离 · m'}</span>
+        <span>{fisheye ? '径向距离 · m' : optics.tilted ? '仅光轴截面 · m' : '沿光轴距离 · m'}{logarithmic && '（对数）'}</span>
       </div>
       {fisheye && <p className="parameter-note">
         鱼眼以到相机的直线距离近似球面景深；实际镜头的像场弯曲和像差未建模。
@@ -69,7 +74,7 @@ export function DepthDiagram({ optics, sceneId, shoulder, focusEyes }: {
           {[0, 0.25, 0.5, 0.75, 1].map((t) => (
             <span className="distance-tick" key={t} style={{ left: `${t * 100}%` }}>
               <i />
-              {(max * t).toFixed(max > 20 ? 0 : 1)}
+              {distanceAt(t).toFixed(max > 20 ? 0 : 1)}
             </span>
           ))}
         </div>

@@ -1,5 +1,4 @@
 import { refineSurface } from './refineSurface';
-import { studioPortrait, poseStudioPortrait } from './studioPortraits';
 import { preparedMesh } from './preparedMesh';
 import * as T from 'three';
 import { deinterleaveGeometry } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -139,9 +138,14 @@ function landmarks(root: T.Group) {
     const list = [mesh.material].flat();
     const geo = mesh.geometry;
     for (const group of geo.groups) {
-      if (list[group.materialIndex!].userData.surface !== 'eye') continue;
+      const material = list[group.materialIndex!];
+      if (material.userData.surface !== 'eye') continue;
       for (let i = group.start; i < group.start + group.count; i++) {
         const index = geo.index!.getX(i);
+        // These eye atlases include the entire sclera. Each pupil has a
+        // vertex at the centre of the atlas on the front of the cornea.
+        if (material.userData.pupilUV && (Math.abs(geo.attributes.uv.getX(index)-.5) > .001 ||
+          Math.abs(geo.attributes.uv.getY(index)-.5) > .001)) continue;
         const joint = mesh.skeleton.bones[geo.attributes.skinIndex.getX(index)];
         // Identify the anatomical right eye before posing. A profile can
         // put both eyes on the same side of the world-space centreline.
@@ -159,15 +163,32 @@ function landmarks(root: T.Group) {
   return { eye, eyes, floor };
 }
 
-// Preserve the authored bind orientations, including non-identity FBX axes.
-const rest = new WeakMap<T.Object3D, T.Quaternion>();
-
 async function importedActor(id: string, url: string) {
   const { geo, parts, bones } = await preparedMesh(id, url);
   if (!bones) throw new Error('Missing portrait rig for ' + id);
   const surface = portraitMaterials();
-  const mesh = new T.SkinnedMesh(geo, parts.map(({ kind, map, opaque }) => {
+  const mesh = new T.SkinnedMesh(geo, parts.map(({ kind, map, opaque, normal, layer }) => {
     const material = surface(kind, kind === 'glass' ? null : map, kind === 'glass' ? .52 : 1);
+    if (normal) {
+      material.normalMap = normal;
+      const scale = kind === 'skin' ? .34 : .65;
+      material.normalScale.set(scale, id === 'tifa' ? scale : -scale);
+    }
+    if (id === 'aerith' || id === 'aerith-sunny' || id === 'tifa') {
+      if (kind === 'eye') {
+        material.userData.pupilUV = true;
+        material.clearcoat = .43;
+        material.clearcoatRoughness = .085;
+      }
+      if (kind === 'hair') {
+        material.alphaTest = layer === 'roots' ? .01 : .27;
+        material.specularIntensity = .43;
+        material.roughness = .46;
+        material.clearcoat = .025;
+        if (id === 'aerith') material.color.setScalar(layer === 'lashes' ? .15 : .48);
+      }
+      if (layer === 'lace') material.alphaTest = .42;
+    }
     if (id === 'jahoda') {
       if (kind === 'cloth') costumeTrim(material);
       if (kind === 'glass') {
@@ -213,18 +234,11 @@ function refinePortrait(actor: T.Group) {
 export async function makeActor(character: Character, stance: Stance) {
   const actor = new T.Group();
   actor.name = 'outdoor-portrait-model';
-  if (character.id === 'spring' || character.id === 'academy') {
-    actor.add(await studioPortrait(character));
-    refinePortrait(actor);
-    actor.userData.character = character.id;
-    return setActorPose(actor, stance);
-  }
   const load = character.id === 'miku' ? miku : character.id === 'furina' ? furina : undefined;
   actor.add(load ? await load(character.url) : await importedActor(character.id, character.url));
   refinePortrait(actor);
   actor.userData.character = character.id;
   actor.traverse(o => {
-    if (o instanceof T.Bone) rest.set(o, o.quaternion.clone());
     if (o instanceof T.Mesh) {
       o.castShadow = o.receiveShadow = true;
       for (const material of [o.material].flat()) {
@@ -237,19 +251,9 @@ export async function makeActor(character: Character, stance: Stance) {
 
 export function setActorPose(actor: T.Group, stance: Stance) {
   const target = portraitScene.defaultFocusPoint;
-  if (actor.userData.character === 'spring' || actor.userData.character === 'academy') {
-    poseStudioPortrait(actor, stance, target);
-    shadePortrait(actor);
-    return actor;
-  }
   actor.position.setScalar(0);
   actor.scale.setScalar(1);
   actor.rotation.set(0, 0, 0);
-  actor.traverse(o => {
-    const initial = rest.get(o);
-    if (initial) o.quaternion.copy(initial);
-  });
-  actor.updateMatrixWorld(true);
   poseRig(actor.children[0], stance, actor.userData.character === 'miku');
   const { eye, eyes, floor } = landmarks(actor);
   actor.rotation.y = stance.body;
@@ -266,7 +270,7 @@ export function setActorPose(actor: T.Group, stance: Stance) {
     actor.getObjectByName(right ? 'Right_arm_085' : 'Left_arm_059') ??
     actor.getObjectByName(right ? 'UpperArm_R' : 'UpperArm_L');
   const shoulder = joint?.getWorldPosition(new T.Vector3()) ??
-    new T.Vector3(right ? -0.12 : 0.12, 1.25, 0).applyQuaternion(actor.quaternion);
+    actor.localToWorld(new T.Vector3(right ? -.133 : .133, -.193, -.097));
   const view = portraitScene.defaultPose;
   const origin = new T.Vector3(view.x, view.y, view.z);
   const hit = new T.Raycaster(origin, shoulder.clone().sub(origin).normalize()).intersectObject(actor)[0];

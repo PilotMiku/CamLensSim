@@ -32,9 +32,9 @@ export const SKY_PROFILES: Record<AfternoonScene, SkyProfile> = {
     ground: '#5b6c50',
     sunGlow: [1.15, 0.88, 0.52],
     cloudColor: '#ffffff',
-    cloudAlt: 0.35,
-    cloudWidth: 0.14,
-    cloudDensity: 0.20,
+    cloudAlt: 0.205,
+    cloudWidth: 0.107,
+    cloudDensity: 0.46,
     cloudScale: 1.0,
   },
   // 室外人像：春日淡蓝天空与花枝间的暖白天光

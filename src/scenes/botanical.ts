@@ -49,12 +49,16 @@ export function mossTuft() {
 
 export function barkMaterial(seed = 52) {
   const surface = createSurface({ size: 512, repeat: [2, 3], normalStrength: 2.8,
-    height: (u, v) => fbm2D(u, v, 32, 4, seed) * 0.65
-      + fbm2D(u, v, 90, 12, seed + 1) * 0.16 + Math.sin(2*Math.PI*u*18 + Math.sin(6*Math.PI*v)) * 0.12,
+    height: (u, v) => {
+      const warp = (fbm2D(u,v,6,7,seed+3,3)-.5)*.075;
+      const fibre = fbm2D(u+warp,v,39,8,seed);
+      const crack = THREE.MathUtils.smoothstep(fibre,.26,.47);
+      return .31*crack + .42*fibre + .27*fbm2D(u+warp,v,103,43,seed+1,3);
+    },
     color: (u, v, h) => {
       const patch = fbm2D(u, v, 9, 18, seed + 5);
       const lichen = THREE.MathUtils.smoothstep(patch + .14 * (h - .5), .53, .78);
-      return [.20 + h * .20 + lichen * .13, .17 + h * .18 + lichen * .19, .12 + h * .16 + lichen * .12];
+      return [.113+h*.37+lichen*.12, .079+h*.33+lichen*.18, .058+h*.27+lichen*.12];
     }, roughness: (_u, _v, h) => 0.76 + h * 0.2,
   });
   return new THREE.MeshStandardMaterial({ ...surface, roughness: 0.92, normalScale: new THREE.Vector2(0.6, 0.6) });
@@ -129,24 +133,62 @@ export function blossomGeometry(petalCount = 5, close = false) {
   return merged;
 }
 
+/** Flower and stalk slots stay paired in raster and baked instancing. */
+export function floweringSpray(capacity: number, close: boolean, bark: THREE.Material) {
+  const flowers = new THREE.InstancedMesh(blossomGeometry(5,close),new THREE.MeshPhysicalMaterial({
+    vertexColors:true,side:THREE.DoubleSide,roughness:.75,sheen:.34,sheenColor:new THREE.Color('#ffc8d5'),
+  }),capacity);
+  const stalks = new THREE.InstancedMesh(new THREE.CylinderGeometry(.0007,.001,1,4,1,true),bark,capacity);
+  const pose = new THREE.Object3D(), tint = new THREE.Color();
+  const up = new THREE.Vector3(0,1,0), front = new THREE.Vector3(0,0,1), axis = new THREE.Vector3();
+  let slot = 0;
+  function plant(base: THREE.Vector3, rand: () => number) {
+    const angle = 2.4*slot+rand()*.54;
+    axis.set(Math.cos(angle),rand()*2.7-1.26,Math.sin(angle)).normalize();
+    const length = .021+.035*rand();
+    pose.position.copy(base).addScaledVector(axis,length*.5);
+    pose.quaternion.setFromUnitVectors(up,axis);
+    pose.scale.set(1,length,1);
+    pose.updateMatrix();
+    stalks.setMatrixAt(slot,pose.matrix);
+    pose.position.copy(base).addScaledVector(axis,length);
+    pose.quaternion.setFromUnitVectors(front,axis);
+    pose.rotateZ(angle);
+    pose.scale.setScalar(.014+.009*rand());
+    pose.updateMatrix();
+    flowers.setMatrixAt(slot,pose.matrix);
+    const shade = rand();
+    flowers.setColorAt(slot++,tint.setRGB(1,.53+.4*shade,.69+.27*shade));
+  }
+  function addTo(parent: THREE.Object3D) {
+    flowers.count = stalks.count = slot;
+    flowers.castShadow = flowers.receiveShadow = stalks.receiveShadow = true;
+    parent.add(flowers,stalks);
+  }
+  return {plant,addTo};
+}
+
 /** Sakura boughs spread over the path. Petals and leaves remain actual 3D surfaces. */
 export function cherryTree(seed: number, height: number, bark: THREE.Material) {
   const group = new THREE.Group();
   const rand = seededRandom(seed);
   const branchGeometries: THREE.BufferGeometry[] = [];
-  const blossoms: THREE.Vector3[] = [];
-  branchGeometries.push(branchGeometry([[0, 0, 0], [0.12, height * 0.4, 0], [-0.08, height * 0.72, 0.08], [0, height, 0]], 0.12, 0.025));
+  const blossoms = floweringSpray(18*4*18,false,bark);
+  const stem: Point[] = [[0,0,0],[.12,height*.4,0],[-.08,height*.72,.08],[0,height,0]];
+  const trunkPath = new THREE.CatmullRomCurve3(stem.map(p=>new THREE.Vector3(...p)));
+  branchGeometries.push(branchGeometry(stem,.12,.025));
   for (let i = 0; i < 18; i++) {
     const angle = i * 2.4;
-    const root = new THREE.Vector3(0, height * (0.47 + rand() * 0.37), 0);
+    const root = trunkPath.getPointAt(.43+rand()*.42);
     const end = root.clone().add(new THREE.Vector3(Math.cos(angle) * height * (0.25 + rand() * 0.3), height * (0.1 + rand() * 0.17), Math.sin(angle) * height * 0.45));
     const middle = root.clone().lerp(end, 0.6).add(new THREE.Vector3(0, 0.12, 0));
+    const limb = new THREE.CatmullRomCurve3([root,middle,end]);
     branchGeometries.push(branchGeometry([root.toArray(), middle.toArray(), end.toArray()], 0.035, 0.004, 20));
     for (let j = 0; j < 4; j++) {
-      const start = middle.clone().lerp(end, rand());
+      const start = limb.getPointAt(.48+.52*rand());
       const tip = start.clone().add(new THREE.Vector3((rand() - 0.5) * 0.8, 0.1 + rand() * 0.4, (rand() - 0.5) * 0.7));
       branchGeometries.push(branchGeometry([start.toArray(), tip.toArray()], 0.006, 0.001, 8));
-      for (let k = 0; k < 18; k++) blossoms.push(start.clone().lerp(tip, rand()).add(new THREE.Vector3((rand() - 0.5) * 0.14, (rand() - 0.5) * 0.14, (rand() - 0.5) * 0.14)));
+      for (let k = 0; k < 18; k++) blossoms.plant(start.clone().lerp(tip,(k+rand())/18),rand);
     }
   }
   const wood = mergeGeometries(branchGeometries, false)!;
@@ -154,19 +196,7 @@ export function cherryTree(seed: number, height: number, bark: THREE.Material) {
   const trunk = new THREE.Mesh(wood, bark);
   trunk.castShadow = trunk.receiveShadow = true;
   group.add(trunk);
-  const material = new THREE.MeshPhysicalMaterial({ color: '#ffffff', vertexColors: true,
-    roughness: 0.62, sheen: 0.45, sheenColor: new THREE.Color('#ffc8d5'), side: THREE.DoubleSide });
-  const flowers = new THREE.InstancedMesh(blossomGeometry(), material, blossoms.length);
-  const transform = new THREE.Object3D();
-  for (let i = 0; i < blossoms.length; i++) {
-    transform.position.copy(blossoms[i]);
-    transform.rotation.set(rand() * 6.28, rand() * 6.28, rand() * 6.28);
-    transform.scale.setScalar(0.024 + rand() * 0.018);
-    transform.updateMatrix();
-    flowers.setMatrixAt(i, transform.matrix);
-  }
-  flowers.castShadow = flowers.receiveShadow = true;
-  group.add(flowers);
+  blossoms.addTo(group);
   return group;
 }
 

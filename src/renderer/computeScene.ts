@@ -146,7 +146,7 @@ export async function uploadScene(
   const physical = createPathTracingScene(world);
   const generator = new PathTracingSceneGenerator(physical.scene);
   generator.attributes = ['position', 'normal', 'color', 'uv'];
-  generator.setBVHWorker(traceBvhBuilder(signal));
+  generator.setBVHWorker(traceBvhBuilder(signal, world.enclosed ? 'interior' : 'preview'));
   try {
     const { geometry: g, bvh, materials, lights } = await generator.generateAsync(progress);
     signal.throwIfAborted();

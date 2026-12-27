@@ -11,15 +11,28 @@ test('switches portrait subjects and poses without resetting the lens or camera'
   const pose = page.getByLabel('选择姿势');
   const host = page.getByTestId('canvas-host');
   await expect(picker).toHaveCount(0);
-  await page.getByLabel('选择场景').selectOption('portrait');
+  const strip = page.getByRole('navigation', { name: '场景快选' });
+  const thumbs = strip.locator('img');
+  await expect(thumbs).toHaveCount(4);
+  await expect.poll(() => thumbs.evaluateAll((images: HTMLImageElement[]) =>
+    images.every(img => img.complete && img.naturalWidth > 0))).toBe(true);
+  await strip.getByRole('button', { name: '切换到室外人像' }).click();
   await expect(host).toHaveAttribute('data-status', 'ready', { timeout: 30000 });
   await page.getByLabel('镜头预设').selectOption('prime-85');
   const position = await page.getByTestId('camera-pose').textContent();
   const ids = await picker.locator('option').evaluateAll(options => options.map(o => (o as HTMLOptionElement).value));
-  expect(ids).toEqual(['spring', 'academy', 'miku', 'furina', 'jahoda', 'cartethyia', 'phoebe', 'phrolova', 'lynae', 'denia', 'chisa', 'summer', 'elysia', 'maid']);
+  expect(ids).toEqual(['aerith', 'aerith-sunny', 'tifa', 'miku', 'furina', 'jahoda', 'cartethyia', 'phoebe', 'phrolova', 'lynae', 'denia', 'chisa', 'summer', 'elysia', 'maid']);
   await expect(host).toHaveAttribute('data-character', ids[0]);
+  await expect(picker).toHaveValue('aerith');
+  await expect(picker.locator('option:checked')).toHaveText('爱丽丝 · 常态');
+  await page.getByRole('button', { name: '查看场景参考图' }).click();
+  const reference = page.getByRole('dialog', { name: '室外人像' });
+  await expect(reference).toContainText('常态爱丽丝');
+  await expect.poll(() => reference.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  await reference.getByRole('button', { name: '关闭参考图' }).click();
   for (const id of ids) {
     await picker.selectOption(id);
+    await expect(pose.locator('option[value="open"]')).toHaveCount(1);
     await pose.selectOption('tilt');
     await pose.selectOption('lookBack');
     await expect(host).toHaveAttribute('data-character', id);
@@ -27,7 +40,7 @@ test('switches portrait subjects and poses without resetting the lens or camera'
     await expect(page.getByLabel('镜头预设')).toHaveValue('prime-85');
     expect(await page.getByTestId('camera-pose').textContent()).toBe(position);
     await page.getByRole('button', { name: '眼部对焦', exact: true }).click();
-    if (id === 'spring' || id === 'academy') await expect(page.locator('.focus-point')).toBeVisible();
+    if (['aerith', 'aerith-sunny', 'tifa'].includes(id)) await expect(page.locator('.focus-point')).toBeVisible();
     await expect(page.locator('canvas')).toHaveCount(1);
   }
   const camera = page.getByTestId('camera-pose');

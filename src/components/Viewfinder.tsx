@@ -129,9 +129,12 @@ export function Viewfinder({ sceneId, character, stance, onShoulder, portraitCon
             const { makeActor, setActorPose } = await import('../scenes/portraitActors');
             if (cancelled) return;
             const active = subject.current;
-            actor = active && active.userData.character === character.id
-              ? setActorPose(active, stance)
-              : await makeActor(character, stance);
+            if (active && active.userData.character === character.id && engine.current) {
+              actor = active;
+              if (active.userData.stance !== stance.id) {
+                engine.current.posePortrait(active, () => setActorPose(active, stance));
+              }
+            } else actor = await makeActor(character, stance);
             if (!cancelled && actor !== active && engine.current) {
               await engine.current.preparePortrait(actor, () => cancelled);
             }

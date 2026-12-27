@@ -36,9 +36,15 @@ const SUMMITS: Summit[] = [
 const WIDTH = 900;
 const DEPTH = 300;
 const CENTER_Z = -270;
-const SEGMENTS_X = 600;
-const SEGMENTS_Z = 194;
-const SUN_DIRECTION = new THREE.Vector3(-0.40, 0.46, 0.79).normalize();
+// Sculpt in a compact parameter domain, then convert to metres. Stretch the
+// depth from the foot of the range so it still meets the 170 m ground patch.
+const SCALE = 12;
+const TOE_Z = -120;
+const depthM = (z: number) =>
+  z * SCALE + (1 - SCALE) * TOE_Z * THREE.MathUtils.smoothstep(z, -280, TOE_Z);
+const SEGMENTS_X = 720;
+const SEGMENTS_Z = 224;
+
 const smoothstep = THREE.MathUtils.smoothstep;
 const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
 const ridged = (value: number) => 1 - Math.abs(2 * value - 1);
@@ -64,7 +70,7 @@ function buildMassif() {
   for (let i = 0; i < position.count; i++) {
     // Concentrate samples along the central skyline without shrinking the range.
     const horizontal = position.getX(i) / (WIDTH / 2);
-    const x = WIDTH / 2 * horizontal * (0.57 + 0.43 * horizontal ** 2), localZ = position.getZ(i), worldZ = localZ + CENTER_Z;
+    const x = WIDTH / 2 * horizontal * (0.36 + 0.64 * horizontal ** 2), localZ = position.getZ(i), worldZ = localZ + CENTER_Z;
     const u = (x + WIDTH / 2) / WIDTH, v = (localZ + DEPTH / 2) / DEPTH;
 
     // Domain warp bends the fractal ridges, avoiding a symmetrical cone.
@@ -85,19 +91,22 @@ function buildMassif() {
     channels[i] = gully;
     // Deep striations descend obliquely from exposed upper ridges.
     const fracture = ridged(fbm2D(u + 0.034 * v + 0.00027 * warp, v, 148, 24, 732, 3));
-    const carve = base * gully * 0.14 + smoothstep(base, 17, 43) * fracture ** 3 * 3.5;
+    const carve = base * gully * 0.19 + smoothstep(base, 17, 43) * fracture ** 3 * 3.5;
     const emergence = smoothstep(localZ, -DEPTH / 2, -DEPTH / 2 + 26) * (1 - smoothstep(localZ, DEPTH / 2 - 30, DEPTH / 2));
     const height = Math.max(-1.4, base * (0.68 + ridgeSum * 0.66) - carve) * emergence - 1.4;
-    position.setXYZ(i, x, height, localZ);
+    // Taper the foothills along with their distance to the viewer.
+    const z = depthM(worldZ);
+    const relief = (z / worldZ) * (.7 + .3 * smoothstep(-worldZ, 195, 300));
+    position.setXYZ(i, x * SCALE, -1.4 + (height + 1.4) * relief, z);
     heights[i] = height;
   }
   geometry.computeVertexNormals();
   const normal = geometry.attributes.normal;
 
-  const colors: number[] = [];
-  const rockDark = new THREE.Color('#101211');
+  const colors = new Float32Array(3 * position.count);
+  const rockDark = new THREE.Color('#28262a');
   const rockMid = new THREE.Color('#394558');
-  const rockLight = new THREE.Color('#2b251d');
+  const rockLight = new THREE.Color('#796858');
   const forest = new THREE.Color('#21372d');
   const meadow = new THREE.Color('#34321f');
   const snowLit = new THREE.Color('#e6eef2');
@@ -106,18 +115,15 @@ function buildMassif() {
   const color = new THREE.Color(), snow = new THREE.Color(), rock = new THREE.Color();
 
   for (let i = 0; i < position.count; i++) {
-    const x = position.getX(i), z = position.getZ(i) + CENTER_Z, y = heights[i];
-    const u = (x + WIDTH / 2) / WIDTH, v = (position.getZ(i) + DEPTH / 2) / DEPTH;
-    const nx = normal.getX(i), ny = normal.getY(i), nz = normal.getZ(i);
+    const x = position.getX(i), z = position.getZ(i), y = heights[i];
+    const u = .5 + x / (WIDTH * SCALE), v = 1 - geometry.attributes.uv.getY(i);
+    const ny = normal.getY(i), north = -normal.getZ(i);
 
     // Sedimentary bands and bleached ribs.
     const strata = 0.5 + 0.5 * Math.sin(y * 0.55 + fbm2D(u, v, 9, 6, seed + 23, 3) * 5.5);
     const band = fbm2D(u, v, 13, 8, seed + 29, 2);
     rock.copy(rockDark).lerp(rockMid, strata * 0.75);
     rock.lerp(rockLight, clamp01(band * 1.3 - 0.3) * 0.5);
-    const sunFacing = nx * SUN_DIRECTION.x + ny * SUN_DIRECTION.y + nz * SUN_DIRECTION.z;
-    rock.offsetHSL(0, 0, sunFacing * 0.035);
-
     // Meadow at the toe, dark conifer belt, then bare rock.
     const meadowTint = 1 - smoothstep(y, 0.5, 4);
     const forestTint = smoothstep(y, 1.5, 6) * (1 - smoothstep(y, 20, 29));
@@ -128,53 +134,55 @@ function buildMassif() {
 
     // Snow accumulates above the snow line on ledges, and fills the couloirs.
     const gully = channels[i];
-    const snowLine = 34 + (fbm2D(u, v, 17, 10, seed + 31, 4) - 0.5) * 10 - gully * 7;
+    const snowLine = 33 + (fbm2D(u, v, 17, 10, seed + 31, 4) - 0.5) * 10 - gully * 7;
     // Deep channels retain snow below the main line. High, steep ribs
     // still expose rock between the snowfields.
-    const altitude = smoothstep(y, snowLine - 4, snowLine + 12);
-    const retention = ny + 0.20 * gully + 0.085 * altitude - 0.09 * sunFacing;
-    const coverage = altitude * smoothstep(retention, 0.54, 0.89);
+    const altitude = smoothstep(y, snowLine - 3, snowLine + 9);
+    const retention = ny + 0.17 * gully + 0.09 * altitude + 0.06 * north;
+    const talus = fbm2D(u+.024*v,v,319,59,seed+9,2);
+    const coverage = altitude * smoothstep(retention + .35*(talus-.5), .63, .85);
 
-    snow.copy(snowShade).lerp(snowLit, clamp01(0.26 + ny * 0.62 + sunFacing * 0.2));
-    snow.lerp(snowShade, clamp01(-sunFacing) * 0.3 + gully * 0.15);
+    snow.copy(snowShade).lerp(snowLit, clamp01(0.22 + ny * 0.78));
     color.lerp(snow, coverage);
 
-    // Baked relief shading and drifting cloud shadows give the distant range depth
-    // that a single frontal sun cannot provide at this scale.
-    const shade = clamp01(sunFacing * 0.5 + 0.5);
-    color.multiplyScalar(0.62 + shade * 0.38);
+    // Retain only sheltered crevices and distant haze in the base colour.
+    // The actual light direction can be changed on the shooting rig.
+    color.multiplyScalar((1 - .41 * gully) * (1 + (.5 - talus)*.46));
     const cloudShadow = fbm2D(u, v, 3, 2, seed + 53, 3);
-    color.multiplyScalar(0.88 + cloudShadow * 0.14);
-
-    // Aerial perspective with distance from the camera's side of the lake.
-    const distance = Math.hypot(x - 1.8, z - 18);
-    color.lerp(haze, clamp01(smoothstep(distance, 220, 520) * 0.3));
-
+    const distance = Math.hypot(x, z);
+    color.lerp(haze, smoothstep(distance, 500, 3620) * .065);
     const mist = Math.exp(-(((y - 18 - cloudShadow * 6) / 6) ** 2));
-    color.lerp(haze, mist * 0.135 * smoothstep(distance, 215, 310));
-    colors.push(color.r, color.g, color.b);
+    color.lerp(haze, mist * 0.063 * smoothstep(distance, 800, 2350));
+    color.toArray(colors,3*i);
+    // Keep the grain in world metres despite the higher sampling density
+    // near the skyline. A small skew follows the dip of the bedding.
+    geometry.attributes.uv.setXY(i,(x + .23*position.getY(i))/324,(-z+.44*position.getY(i))/324);
   }
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   return geometry;
 }
 
 /** Build the massif with a finely tiled rock normal map. */
 export function addAlpineMassif(parent: THREE.Object3D) {
   const rockSurface = createSurface({
-    size: 256, repeat: [120, 40], normalStrength: 2.6,
-    height: (u, v) => fbm2D(u, v, 22, 10, 733, 4) * 0.55
-      + ridged(fbm2D(u, v, 64, 26, 737, 3)) * 0.3
-      + fbm2D(u, v, 150, 70, 739, 2) * 0.15,
-    color: (_u, _v, h) => [0.36 + h * 0.22, 0.35 + h * 0.21, 0.32 + h * 0.19],
+    size: 384, normalStrength: 4.5,
+    height: (u,v) => {
+      const warp = .075 * (fbm2D(u,v,6,5,735,3)-.5);
+      const crack = ridged(fbm2D(u+warp,v,32,9,733,3));
+      return .47*fbm2D(u,v,13,7,732,4) + .36*crack**4 + .17*fbm2D(u,v,122,95,739,2);
+    },
+    color: (_u, _v, h) => {
+      const albedo = .69 + .58*h;
+      return [albedo, albedo, albedo];
+    },
   });
   const material = new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.97, metalness: 0,
-    normalMap: rockSurface.normalMap, normalScale: new THREE.Vector2(0.34, 0.34),
+    ...rockSurface, vertexColors: true, roughness: 0.97, metalness: 0,
+    normalScale: new THREE.Vector2(.62,.62),
     envMapIntensity: 0.4,
   });
   const mesh = new THREE.Mesh(buildMassif(), material);
   mesh.name = 'eroded-alpine-massif';
-  mesh.position.z = CENTER_Z;
   mesh.castShadow = false;
   mesh.receiveShadow = true;
   parent.add(mesh);

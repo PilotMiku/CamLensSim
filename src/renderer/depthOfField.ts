@@ -1,3 +1,4 @@
+import { depthGLSL } from './depthGLSL';
 import { photographicLight, filmOutput } from './photographicLight';
 import { pupilGLSL } from './pupil';
 import { sensorNoiseShader } from './sensorNoiseShader';
@@ -58,6 +59,15 @@ const cocFunction = /* glsl */ `
   }
 `;
 
+// Area of the nearest surface within a 2x2 footprint. Leave sloping
+// surfaces intact, and taper only across an actual change in depth.
+const depthCoverage = /* glsl */ `
+  vec4 surfaceArea(vec4 depths, float nearest) {
+    float gap = max(.002, nearest * .018);
+    return 1.0 - smoothstep(vec4(gap), vec4(2.0*gap), depths - nearest);
+  }
+`;
+
 export const downsampleShader = {
   vertexShader: fullscreenVertex,
   fragmentShader: /* glsl */ `
@@ -69,24 +79,26 @@ export const downsampleShader = {
     uniform float nearPlane, farPlane;
     uniform vec2 texel;
     varying vec2 vUv;
+    ${depthGLSL}
+    ${depthCoverage}
     float depthAt(vec2 uv) {
       float d = texture2D(tDepth, uv).r;
-      return nearPlane * farPlane / (farPlane - d * (farPlane - nearPlane));
+      return depthMetres(d, nearPlane, farPlane);
     }
     void main() {
       vec2 o = texel * 0.5;
       vec2 offsets[4];
       offsets[0] = vec2(-o.x, -o.y); offsets[1] = vec2(o.x, -o.y);
       offsets[2] = vec2(-o.x, o.y); offsets[3] = vec2(o.x, o.y);
-      float nearest = min(min(depthAt(vUv + offsets[0]), depthAt(vUv + offsets[1])),
-        min(depthAt(vUv + offsets[2]), depthAt(vUv + offsets[3])));
-      vec3 sum = vec3(0.0); float weights = 0.0;
+      vec4 depths = vec4(depthAt(vUv+offsets[0]), depthAt(vUv+offsets[1]),
+                         depthAt(vUv+offsets[2]), depthAt(vUv+offsets[3]));
+      float nearest = min(min(depths.x,depths.y), min(depths.z,depths.w));
+      vec4 weights = surfaceArea(depths, nearest);
+      vec3 sum = vec3(0.0);
       for (int i = 0; i < 4; i++) {
-        float weight = 1.0 - step(max(0.002, nearest * 0.01), abs(depthAt(vUv + offsets[i]) - nearest));
-        sum += litColor(vUv + offsets[i]) * weight;
-        weights += weight;
+        if (weights[i] > 0.0) sum += litColor(vUv + offsets[i]) * weights[i];
       }
-      vec3 color = sum / max(weights,1.0);
+      vec3 color = sum / max(dot(weights,vec4(1.0)),1.0);
       float peak = max(color.r,max(color.g,color.b));
       float split = 0.0;
       if (splitHighlights && peak>1.5) {
@@ -128,12 +140,14 @@ export const cocShader = {
     uniform float aspect;
     varying vec2 vUv;
 
+    ${depthGLSL}
     float linearDepth(float depth) {
       if (depth >= 1.0) return 1e20;
-      return nearPlane * farPlane / (farPlane - depth * (farPlane - nearPlane));
+      return depthMetres(depth, nearPlane, farPlane);
     }
 
     ${cocFunction}
+    ${depthCoverage}
 
     void main() {
       vec2 o = texel * 0.5;
@@ -144,7 +158,13 @@ export const cocShader = {
       float depth = min(min(d0, d1), min(d2, d3));
       vec2 ndc = sensorUV(vUv) * 2.0 - 1.0;
       float signedRadius = displayRadius(depth, ndc);
-      gl_FragColor = vec4(clamp(signedRadius, -65504.0, 65504.0), min(depth, farPlane), 0.0, 1.0);
+      // B stores the missing area so a single near pixel contributes a
+      // quarter disc, not a solid 2x2 square. A retains the farthest CoC.
+      vec4 depths = min(vec4(d0,d1,d2,d3), vec4(farPlane));
+      float missing = 1.0 - dot(surfaceArea(depths, min(depth,farPlane)), vec4(.25));
+      float back = max(max(d0,d1),max(d2,d3));
+      gl_FragColor = vec4(clamp(signedRadius, -65504.0, 65504.0), min(depth, farPlane),
+                          missing, clamp(displayRadius(back,ndc), -65504.0,65504.0));
     }
   `,
 };
@@ -182,9 +202,9 @@ const GATHER_TEXELS = 16;
 
 /**
  * Class-aware prefiltered pyramid used by wide gathers. Each level averages
- * only the children of one blur class that are already defocused by at least
- * the level's footprint, so a sharp or near silhouette never bleeds into far
- * bokeh (and vice versa). Alpha stores class coverage; classSign is +1 for
+ * only the covered children of one blur class. Sharp and near silhouettes
+ * cannot introduce their colour into far bokeh (and vice versa).
+ * Alpha stores class coverage. classSign is +1 for
  * far and -1 for near samples.
  */
 export const prefilterShader = {
@@ -193,29 +213,25 @@ export const prefilterShader = {
     uniform sampler2D tSource;
     uniform sampler2D tCoc;
     uniform vec2 sourceTexel;
-    uniform float threshold;
+    uniform bool firstLevel;
     uniform float classSign;
     varying vec2 vUv;
     void main() {
-      vec3 sum = vec3(0.0), plain = vec3(0.0);
-      float weights = 0.0;
+      vec4 sum = vec4(0.0);
       for (int i = 0; i < 4; i++) {
-        vec2 corner = vec2(float(i - (i / 2) * 2), float(i / 2)) - 0.5;
-        vec2 uv = vUv + corner * sourceTexel;
-        // Conservative class test over the child's own footprint.
-        float blur = 0.0;
-        for (int a = 0; a < 4; a++) for (int b = 0; b < 4; b++) {
-          vec2 offset = (vec2(float(a), float(b)) + 0.5) / 4.0 - 0.5;
-          blur = max(blur, texture2D(tCoc, uv + offset * sourceTexel).r * classSign);
+        vec2 corner = vec2(float(i % 2), float(i / 2)) - 0.5;
+        vec2 uv = (floor((vUv + corner * sourceTexel) / sourceTexel) + .5) * sourceTexel;
+        vec4 source = texture2D(tSource, uv);
+        // Only level zero's alpha encodes highlight energy. Subsequent
+        // levels inherit exact child coverage, including empty children.
+        float coverage = source.a;
+        if (firstLevel) {
+          vec3 info = texture2D(tCoc,uv).rgb;
+          coverage = (1.0-info.b) * smoothstep(.55, 2.5, info.r * classSign);
         }
-        vec3 color = texture2D(tSource, uv).rgb;
-        plain += color * 0.25;
-        float weight = smoothstep(threshold * 0.5, threshold * 1.5, blur);
-        sum += color * weight;
-        weights += weight;
+        sum += vec4(source.rgb,1.0) * coverage;
       }
-      // Gathers skip texels that hold no sample of their class.
-      gl_FragColor = vec4(weights > 0.001 ? sum / weights : plain, weights * 0.25);
+      gl_FragColor = vec4(sum.rgb / max(sum.a,.00001), sum.a * .25);
     }
   `,
 };
@@ -229,13 +245,9 @@ const prefilterFunctions = /* glsl */ `
     }
     /** Bilinear lookup that ignores neighbours holding no sample of the class. */
     vec4 blendCovered(vec4 a, vec4 b, vec4 c, vec4 d, vec2 fraction) {
-      vec4 sum = vec4(0.0);
-      float weights = 0.0, weight;
-      weight = (1.0 - fraction.x) * (1.0 - fraction.y) * step(0.001, a.a); sum += a * weight; weights += weight;
-      weight = fraction.x * (1.0 - fraction.y) * step(0.001, b.a); sum += b * weight; weights += weight;
-      weight = (1.0 - fraction.x) * fraction.y * step(0.001, c.a); sum += c * weight; weights += weight;
-      weight = fraction.x * fraction.y * step(0.001, d.a); sum += d * weight; weights += weight;
-      return weights > 0.0 ? sum / weights : vec4(0.0);
+      a.rgb *= a.a; b.rgb *= b.a; c.rgb *= c.a; d.rgb *= d.a;
+      vec4 sum = mix(mix(a,b,fraction.x), mix(c,d,fraction.x), fraction.y);
+      return vec4(sum.rgb / max(.00001,sum.a), sum.a);
     }
     #define CHAIN_LEVEL(SAMPLER, SIZE) \
       vec2 p = uv / SIZE - 0.5; \
@@ -312,7 +324,7 @@ export const foregroundShader = {
         vec2 uv = vUv + direction * distancePx * stretch * halfTexel;
         // Clamp-to-edge would invent repeated opaque foreground outside the frame.
         if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) continue;
-        vec2 sampleInfo = texture2D(tCoc, uv).rg;
+        vec3 sampleInfo = texture2D(tCoc, uv).rgb;
         if (sampleInfo.r >= -0.6) continue;
         // Two defocused surfaces on the near side can overlap. Rejecting
         // the second at its original depth boundary carves a sharp cutout.
@@ -324,7 +336,10 @@ export const foregroundShader = {
         float weight = support * stretch * stretch * gather * gather / (max(sourceRadius * sourceRadius, 0.25) * area);
         vec4 source = prefiltered(uv, level);
         // A prefiltered texel without any near sample must not tint the foreground.
-        weight *= step(0.001, source.a);
+        weight *= (1.0 - sampleInfo.b) * step(.0001, source.a);
+        // Blend into full-resolution defocus continuously as a small
+        // disc grows large enough for the half-resolution gather.
+        weight *= smoothstep(.6, 1.85, -sampleInfo.r);
         sum += source.rgb * weight;
         weights += weight;
       }
@@ -373,7 +388,7 @@ export const bokehShader = {
         float stretch = pupilRadius(direction,pupil);
         vec2 uv = vUv + direction * radius * stretch * halfTexel;
         if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) continue;
-        vec2 sampleInfo = texture2D(tCoc, uv).rg;
+        vec3 sampleInfo = texture2D(tCoc, uv).rgb;
         // The foreground is composited separately and must not contaminate the base.
         if (reconstruct) {
           // Look through the occluding layer, even when the next surface
@@ -397,7 +412,7 @@ export const bokehShader = {
         float sourceLevel = reconstruct && sampleInfo.r > 0.0
           ? prefilterLevel(sampleCoc) : level;
         vec4 source = prefiltered(uv, sourceLevel);
-        weight *= step(0.001, source.a);
+        weight *= sourceLevel < .5 ? 1.0 - sampleInfo.b : source.a;
         sum += source.rgb * weight;
         weightSum += weight;
       }
@@ -548,6 +563,7 @@ export const compositeShader = {
     uniform sampler2D tBlur;
     uniform sampler2D tForeground, tCoc;
     uniform vec2 halfSize;
+    uniform bool portrait;
     uniform sampler2D tDepth;
     uniform vec2 resolution;
     uniform float nearPlane;
@@ -568,9 +584,10 @@ export const compositeShader = {
     uniform float aspect;
     varying vec2 vUv;
 
+    ${depthGLSL}
     float linearDepth(float depth) {
       if (depth >= 1.0) return 1e20;
-      return nearPlane * farPlane / (farPlane - depth * (farPlane - nearPlane));
+      return depthMetres(depth, nearPlane, farPlane);
     }
 
     ${cocFunction}
@@ -595,6 +612,116 @@ export const compositeShader = {
         if (sum.a > 0.0) return sum.rgb / sum.a;
       }
       return fallback;
+    }
+
+    // Integrate sub-two-pixel defocus at sensor resolution. A three-tap
+    // footprint along each axis preserves in-focus detail that would be
+    // lost by a hard switch from a sharp pixel to half-resolution bokeh.
+    vec3 smallDisc(vec2 uv, vec3 center, float depth, float radius) {
+      vec3 sum = center;
+      float area = 1.0;
+      for (int i=0; i<9; ++i) {
+        if (i == 4) continue;
+        vec2 dir = vec2(float(i%3),float(i/3))-1.0;
+        float w = smoothstep(length(dir)-.5, length(dir)+.5, radius);
+        vec2 p = uv + dir/resolution;
+        float d = linearDepth(texture2D(tDepth,p).r);
+        // Discontinuous layers are composited separately. Do not leak
+        // a sharp background or a closer strand through the aperture.
+        w *= 1.0 - smoothstep(.008,.04,abs(d-depth)/max(depth,.001));
+        if (w > 0.0) {
+          sum += texture2D(tColor,p).rgb * w;
+          area += w;
+        }
+      }
+      vec3 filtered = sum / area;
+      // Apply the centre's low-frequency atmospheric light and contact
+      // term to this small neighbourhood, without 8 more volume lookups.
+      vec3 base = texture2D(tColor,uv).rgb;
+      vec3 value = filtered + (center-base) * (1.0-1.0/area);
+      return any(isnan(value)) || any(isinf(value)) ? center : max(value,vec3(0.0));
+    }
+
+    // Keep colour and depth on the same texel. Linear interpolation here
+    // would mix the unfiltered leaf back into the background estimate.
+    void sampleBackdrop(vec2 uv, float farLimit, float closest, inout vec4 background, inout float count) {
+      vec2 p = (floor(uv*halfSize)+.5)/halfSize;
+      vec2 info = texture2D(tCoc,p).rg;
+      if (info.r > farLimit && info.g > 1.09 * closest) {
+        background += vec4(texture2D(tBlur,p).rgb, info.g);
+        count += 1.;
+      }
+    }
+
+    // A resolved MSAA sample can contain both a sharp strand and the
+    // unfiltered pinhole image of a distant leaf. Infer strand radiance
+    // only at those boundaries, then apply coverage to the *blurred* leaf.
+    // The depth test excludes fringes over skin, lashes and interior locks.
+    vec3 resolveStrands(vec2 uv, float radius, vec3 base) {
+      float coverage = 1.0 - texture2D(tColor,uv).a;
+      vec4 footprint = texture2D(tCoc,uv);
+      // Also resolve a one-pixel gap if the nearest CoC obscured it in
+      // the half-size buffer. Do not spread a sharp lock into that gap.
+      bool gap = footprint.b > .001 && footprint.a > 5. && footprint.r > .65
+              && footprint.r < 6. && radius > 5.;
+      if ((coverage < .001 && !gap) || radius < -2.5 || (coverage > .999 && radius > 6.0)) return base;
+      float disc = clamp(footprint.r, .0, 5.);
+      float span = 1.0 + min(3.,disc);
+      vec2 delta = span/resolution;
+      // The vast majority of covered pixels are interior. Avoid an
+      // aperture gather there, even on a fully opaque long hairstyle.
+      if (coverage > .999 && footprint.b < .001) {
+        float reveal = texture2D(tColor,uv+vec2(delta.x,0)).a + texture2D(tColor,uv-vec2(delta.x,0)).a
+                     + texture2D(tColor,uv+vec2(0,delta.y)).a + texture2D(tColor,uv-vec2(0,delta.y)).a;
+        if (reveal < .001) return base;
+      }
+      vec4 hair = vec4(0.), background = vec4(0.);
+      float area = coverage, total = 1.;
+      float closest = footprint.g, count = 0.;
+      float farLimit = max(5.,disc*1.8);
+      for (int i=0; i<8; ++i) {
+        int j = i + (i>=4 ? 1 : 0);
+        vec2 dir = vec2(float(j%3),float(j/3))-1.;
+        vec2 sampleUv = uv + dir * max(1.,disc*.62)/resolution;
+        vec4 tap = texture2D(tColor,sampleUv);
+        float support = 1.0 - smoothstep(disc-.65,disc+.65,length(dir)*max(1.,disc*.62));
+        area += (1.0-tap.a)*support;
+        total += support;
+        float solid = 1.0 - smoothstep(.0,.34,tap.a);
+        if (solid > .0) {
+          hair += vec4(tap.rgb,1.)*solid;
+          closest = min(closest,linearDepth(texture2D(tDepth,sampleUv).r));
+        }
+        sampleBackdrop(uv + dir*(span+2.)/resolution, farLimit, closest, background, count);
+      }
+      // A loop of wispy strands can mask every background sample at
+      // the first radius. Widen only the colour search, never the aperture.
+      if (count < .5 && (coverage < .999 || footprint.a > farLimit)) {
+        for (int i=0; i<8; ++i) {
+          int j = i + (i>=4 ? 1 : 0);
+          vec2 dir = vec2(float(j%3),float(j/3))-1.;
+          sampleBackdrop(uv + dir*(span+2.)*2./resolution, farLimit, closest, background, count);
+        }
+      }
+      // At the outermost tip there may be no opaque sample immediately
+      // adjacent. Extend the colour estimate, never its screen coverage.
+      if (hair.a < .1 && count > .0) {
+        for (int i=0; i<8; ++i) {
+          int j = i + (i>=4 ? 1 : 0);
+          vec2 dir = vec2(float(j%3),float(j/3))-1.;
+          vec2 p = uv + dir*(span+2.)/resolution;
+          vec4 tap = texture2D(tColor,p);
+          if (tap.a < .1) {
+            hair += vec4(tap.rgb,1.);
+            closest = min(closest,linearDepth(texture2D(tDepth,p).r));
+          }
+        }
+      }
+      if (hair.a < .01 || count < .5) return base;
+      background /= count;
+      float separation = smoothstep(.09,.3,background.a/max(.001,closest)-1.);
+      vec3 clean = mix(background.rgb,hair.rgb/hair.a,area/total);
+      return mix(base,clean,separation);
     }
 
     vec4 layersAt(vec2 uv, float fullDepth, float signedRadius, inout vec3 blurred) {
@@ -649,10 +776,13 @@ export const compositeShader = {
       if (dofEnabled) {
         vec2 ndc = sensorUV(uv) * 2.0 - 1.0;
         float signedRadius = displayRadius(depth, ndc);
-        float amount = smoothstep(0.55, 1.8, abs(signedRadius));
+        float radius = abs(signedRadius);
+        float amount = smoothstep(1.15, 2.55, radius);
+        if (radius > .5 && radius < 2.55) sharp = smallDisc(uv, sharp, depth, radius);
         vec3 blurred = texture2D(tBlur, uv).rgb;
         vec4 foreground = layersAt(uv, depth, signedRadius, blurred);
         color = mix(sharp, blurred, amount);
+        if (portrait) color = resolveStrands(uv, signedRadius, color);
         color = color * (1.0 - foreground.a) + foreground.rgb;
       }
 
@@ -687,9 +817,10 @@ export const movingViewShader = {
     ${sensorNoiseShader}
     uniform mat4 reprojection;
     uniform bool historyValid;
+    ${depthGLSL}
     float distanceAt(vec2 uv) {
       float d = texture2D(tDepth,uv).r;
-      return nearPlane * farPlane / (farPlane - d * (farPlane - nearPlane));
+      return depthMetres(d, nearPlane, farPlane);
     }
     void main() {
       float d = distanceAt(vUv);

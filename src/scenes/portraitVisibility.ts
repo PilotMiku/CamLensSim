@@ -7,7 +7,17 @@ export interface Buffers { xyz: Float32Array; normals: Float32Array; triangles: 
 // remains fixed as the photographer moves or changes the lens.
 export function visibility({ xyz, normals, triangles }: Buffers) {
   const count = xyz.length / 3;
-  const size = 512, scale = size / 2.8, samples = 20;
+  const size = 512, samples = 20;
+  // Preserve the usual texel size, but fit wide dresses and flying ribbons.
+  // An off-grid projection used to wrap x into the next row or read an
+  // undefined depth, spreading NaN through the connected colour field.
+  const centerY = .9;
+  let radiusSq = 0;
+  for (let i = 0; i < xyz.length; i += 3) {
+    const x = xyz[i], y = xyz[i+1] - centerY, z = xyz[i+2];
+    radiusSq = Math.max(radiusSq, x*x + y*y + z*z);
+  }
+  const scale = Math.min(size / 2.8, (size / 2 - 1) / Math.sqrt(radiusSq));
   const screen = new Int32Array(count), depths = new Float32Array(count);
   const z = new Float32Array(size * size), occluded = new Float32Array(count);
   const direction = new Vector3(), right = new Vector3(), up = new Vector3();
@@ -19,7 +29,7 @@ export function visibility({ xyz, normals, triangles }: Buffers) {
     z.fill(-Infinity);
     for (let i = 0; i < count; i++) {
       point.fromArray(xyz, i * 3);
-      point.y -= 0.9;
+      point.y -= centerY;
       const x = Math.round(point.dot(right) * scale + size / 2);
       const y = Math.round(point.dot(up) * scale + size / 2);
       const pixel = screen[i] = y * size + x;

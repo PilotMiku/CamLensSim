@@ -4,6 +4,7 @@ import { GradientEquirectTexture } from 'three-gpu-pathtracer';
 import { createPhysicalSun } from './physicalSun';
 import { bakeEnvironmentFill } from './pathTracingEnvironment';
 import { createWaterNormalTexture } from '../scenes/textures';
+import { LAKE, RIPPLE_SCALE } from '../scenes/lake';
 import type { SceneInstance } from '../scenes/types';
 
 /** The pinned tracer drops RGB colours when merging them with generated RGBA
@@ -176,15 +177,13 @@ export function createPathTracingScene(world: SceneInstance) {
         material = new THREE.MeshPhysicalMaterial({
           color: '#8ec5c8',
           roughness: 0.08,
-          metalness: 0.02,
+          metalness: 0,
           transmission: 0.75,
           thickness: 2.5,
-          ior: 1.333,
+          ior: LAKE.ior,
           side: THREE.DoubleSide,
           normalMap: waterNormal,
-          // The height texture already amplifies its slopes by eight. Keep
-          // reflected rays within the small ripple angles of the lake preview.
-          normalScale: new THREE.Vector2(0.005, 0.005),
+          normalScale: new THREE.Vector2(RIPPLE_SCALE, RIPPLE_SCALE),
           attenuationColor: new THREE.Color('#1a525a'),
           attenuationDistance: 1.8,
         });

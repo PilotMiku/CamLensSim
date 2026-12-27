@@ -23,6 +23,17 @@ export class PreviewBudget {
   }
 }
 
+// Bound a draw by its actual pixel count, including the ceil used by
+// PathTracingRenderer. Split the longer dimension to avoid narrow edge tiles.
+export function traceTileGrid(width: number, height: number) {
+  let columns = 1, rows = 1;
+  while (Math.ceil(width / columns) * Math.ceil(height / rows) > 32_768) {
+    if (width / columns >= height / rows) columns++;
+    else rows++;
+  }
+  return { columns, rows };
+}
+
 // The GPU fence covers a batch, never multiple samples. Back off immediately
 // when the last batch could not finish before the next animation frame.
 export function traceBatch(current: number, missed: boolean, tiles: number) {

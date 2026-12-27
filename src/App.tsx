@@ -12,7 +12,7 @@ import type { RenderQuality, Vec3 } from './domain/types';
 import { getLens, getSensor } from './data/equipment';
 import { calculateOptics } from './optics/calculate';
 import { SCENES, getScene } from './scenes/registry';
-import { characters, stances, supportsOpenArms } from './scenes/portraitOptions';
+import { characters, stances, type Stance } from './scenes/portraitOptions';
 import { useSimulator } from './state/simulator';
 
 export function App() {
@@ -21,7 +21,7 @@ export function App() {
   const [shoulder, setShoulder] = useState<Vec3>();
   const portraitControls = useRef<PortraitControls>(null);
   const focusEyes = () => portraitControls.current?.focusEyes();
-  const [stance, setStance] = useState(stances[0]);
+  const [stance, setStance] = useState<Stance>(stances[0]);
   const [help, setHelp] = useState(false);
   const [reference, setReference] = useState(false);
   const optics = useMemo(
@@ -146,7 +146,6 @@ export function App() {
                       const next = characters.find(item => item.id === e.target.value)!;
                       if (next.id !== character.id) setShoulder(undefined);
                       setCharacter(next);
-                      if (stance.id === 'open' && !supportsOpenArms(next.id)) setStance(stances[0]);
                     }}>
                     {characters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
                   </select>
@@ -158,8 +157,7 @@ export function App() {
                       if (e.target.value !== stance.id) setShoulder(undefined);
                       setStance(stances.find(item => item.id === e.target.value)!);
                     }}>
-                    {stances.filter(item => item.id !== 'open' || supportsOpenArms(character.id))
-                      .map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                    {stances.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
                   </select>
                 </label>
                 <div className="portrait-frames" role="group" aria-label="人像构图">

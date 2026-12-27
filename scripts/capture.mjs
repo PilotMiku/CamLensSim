@@ -27,7 +27,7 @@ const scenes = [
 ];
 for (const [id, name] of scenes) {
   if (only && !only.split(',').includes(id)) continue;
-  await page.selectOption('.scene-picker select', { label: name });
+  await page.getByLabel('选择场景').selectOption({ label: name });
   await page.waitForSelector('[data-testid="canvas-host"][data-status="ready"]', { timeout: 60000 });
   await page.waitForTimeout(3500);
   const frame = page.locator('[data-testid="image-frame"]');
