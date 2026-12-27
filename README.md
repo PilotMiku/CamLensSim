@@ -99,7 +99,7 @@ npx playwright install chromium
 PLAYWRIGHT_CHANNEL=chromium npm run test:e2e
 ```
 
-部署到 GitHub Pages：在仓库 **Settings → Pages → Source** 选择 **GitHub Actions**，然后推送到 `main`。工作流会执行类型检查、单元测试、两片桌面浏览器验证和构建，全部通过后发布；PR 仅验证。
+部署到 GitHub Pages：在仓库 **Settings → Pages → Source** 选择 **GitHub Actions**，然后推送到 `main`。工作流将桌面浏览器测试分给 12 台独立的运行器，同时在另一台运行器执行单元测试、类型检查和站点构建。全部通过后直接发布这次构建的产物。PR 仅验证。
 
 ## 模型边界与资料
 
